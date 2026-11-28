@@ -9,7 +9,7 @@ export interface StatusLineData {
   /** The router's health check sees the cheap provider down: cheap turns go to Claude. */
   readonly cheapDown?: boolean;
   readonly last?: LastRoute;
-  /** Today's routed turns (see cheapShare), and how many the cheap model answered. */
+  /** Today's routed turns (see cheapShare), and how many were served off Claude (Ollama, Gemini, Cursor). */
   readonly today?: { readonly cheap: number; readonly total: number };
   /** Context of the session's last main-agent request (input + cache), in tokens. */
   readonly context?: number;
@@ -96,7 +96,7 @@ export function sessionContext(db: TelemetryDb, sessionId: string | undefined): 
 }
 
 /**
- * Routed turns since `since` and how many of them the cheap provider answered.
+ * Routed turns since `since` and how many of them were served off Claude: local Ollama ('openai'), Flash or Argon ('gemini') or Cursor.
  * Counting requests buried the routing in traffic it never decides: auxiliary
  * requests always go primary, and every tool call of a primary session is one
  * more request.
@@ -110,7 +110,7 @@ export function sessionContext(db: TelemetryDb, sessionId: string | undefined): 
 export function cheapShare(db: TelemetryDb, since: Date): { cheap: number; total: number } {
   return db
     .prepare(
-      `SELECT count(*) AS total, coalesce(sum(CASE WHEN final_provider = 'openai' AND outcome = 'ok' THEN 1 ELSE 0 END), 0) AS cheap
+      `SELECT count(*) AS total, coalesce(sum(CASE WHEN final_provider IN ('openai', 'gemini', 'cursor') AND outcome = 'ok' THEN 1 ELSE 0 END), 0) AS cheap
        FROM router_logs
        WHERE created_at >= @since AND ((request_class = 'main' AND human_prompt_hash IS NOT NULL) OR jev_decision IS NOT NULL)`,
     )

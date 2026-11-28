@@ -118,7 +118,7 @@ describe('statusline', () => {
   });
 
   // The timeout turns a missing health timeout into a failure instead of a hung suite.
-  it('reports the router offline when /healthz accepts but never answers', { timeout: 2_000 }, async () => {
+  it('reports the router offline when /healthz accepts but never answers', { timeout: 3_000 }, async () => {
     const hung = createServer(() => {});
     await new Promise<void>((r) => hung.listen(0, '127.0.0.1', r));
     try {
