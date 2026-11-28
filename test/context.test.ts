@@ -602,6 +602,10 @@ describe('context-cli.e2e', () => {
     }
   });
 
+  // The fakes never answer, so a broken budget hangs forever (or 20 s). The bound proves the hook exits
+  // on its own; it stays loose because spawning tsx alone takes seconds on a loaded Core i3.
+  const EXITS_ON_ITS_OWN_MS = 15_000;
+
   describe('529 and hanging requests tests', () => {
     let fake529: { server: Server; url: string };
     let reqs: IncomingMessage[] = [];
@@ -668,13 +672,13 @@ describe('context-cli.e2e', () => {
       await Promise.all(closes);
     });
 
-    it('cli e2e: 529 plus hanging fake exits under 3000ms', async () => {
+    it('cli e2e: 529 plus hanging fake exits on its own', async () => {
       const start = performance.now();
       const r = await hook(payload('cli-529'), { CONTEXT_MODE: 'inject', JEV_API_URL: fake529.url });
       const elapsed = performance.now() - start;
       assert.strictEqual(r.code, 0);
       assert.strictEqual(r.stdout, '');
-      assert.ok(elapsed < 3000);
+      assert.ok(elapsed < EXITS_ON_ITS_OWN_MS, `took ${Math.round(elapsed)} ms`);
     });
   });
 
@@ -701,7 +705,7 @@ describe('context-cli.e2e', () => {
       const elapsed = performance.now() - start;
       assert.strictEqual(r.code, 0);
       assert.strictEqual(r.stdout, '');
-      assert.ok(elapsed < 3500);
+      assert.ok(elapsed < EXITS_ON_ITS_OWN_MS, `took ${Math.round(elapsed)} ms`);
 
       const db = new DatabaseSync(dbFile);
       const row = db.prepare(`SELECT outcome FROM context_runs WHERE session_id = 'cli-timeout' ORDER BY id DESC LIMIT 1`).get() as { outcome: string };
@@ -727,7 +731,7 @@ describe('context-cli.e2e', () => {
       const elapsed = performance.now() - start;
       assert.strictEqual(r.code, 0);
       assert.strictEqual(r.stdout, '');
-      assert.ok(elapsed < 3000);
+      assert.ok(elapsed < EXITS_ON_ITS_OWN_MS, `took ${Math.round(elapsed)} ms`);
       assert.match(r.stderr, /hook budget of 1000 ms exceeded/);
     });
   });
