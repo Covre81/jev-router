@@ -12,7 +12,8 @@ import {
   type StatusLineData,
 } from './telemetry/statusline.js';
 
-const HEALTH_TIMEOUT_MS = 500;
+// A fresh process pays undici's cold start on its first fetch (~130 ms idle on the Vaio i3, past 500 ms under load).
+const HEALTH_TIMEOUT_MS = 1_000;
 const STDIN_TIMEOUT_MS = 300;
 
 export interface StatusLineOptions {

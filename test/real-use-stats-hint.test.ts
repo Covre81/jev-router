@@ -5,8 +5,6 @@ import { computeCacheMisses, computeStats, renderStats } from '../src/telemetry/
 import { pricingFromEnv } from '../src/telemetry/pricing.js';
 import { meterAnthropicBody } from '../src/telemetry/usage-meter.js';
 import { isAcknowledgement } from '../src/telemetry/audit.js';
-import { needsReadFirstHint, withReadFirstHint } from '../src/routing/read-first-hint.js';
-import { MessagesBody } from '../src/routing/messages-body.js';
 import { Readable } from 'node:stream';
 
 describe('Stats and Hint improvements', () => {
@@ -119,68 +117,5 @@ describe('Stats and Hint improvements', () => {
     assert.ok(rendered.includes('Rate-limited session probes'));
     
     db.close();
-  });
-
-  it('5) needsReadFirstHint and withReadFirstHint', () => {
-    const freshBody = (text: string, tools: boolean = true) => MessagesBody.parse({
-      model: 'claude-opus-5-5',
-      messages: [{ role: 'user', content: [{ type: 'text', text }] }],
-      tools: tools ? [{ name: 'Read', input_schema: { type: 'object', properties: {} } }] : undefined
-    });
-
-    const secondTurnBody = MessagesBody.parse({
-      model: 'claude-opus-5-5',
-      messages: [
-        { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-        { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
-        { role: 'user', content: [{ type: 'text', text: 'o que falta fazer?' }] }
-      ],
-      tools: [{ name: 'Read', input_schema: { type: 'object', properties: {} } }]
-    });
-
-    const continuationBody = MessagesBody.parse({
-      model: 'claude-opus-5-5',
-      messages: [
-        { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-        { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] },
-        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] }
-      ],
-      tools: [{ name: 'Read', input_schema: { type: 'object', properties: {} } }]
-    });
-
-    assert.equal(needsReadFirstHint(freshBody('estou pensando no que fazer')), true);
-    assert.equal(needsReadFirstHint(freshBody('o que falta fazer?')), true);
-    assert.equal(needsReadFirstHint(freshBody('What should we do next?')), true);
-    assert.equal(needsReadFirstHint(freshBody('Onde paramos?')), true);
-    assert.equal(needsReadFirstHint(freshBody('fix the typo in the README')), false);
-    assert.equal(needsReadFirstHint(freshBody('explain this function')), false);
-    assert.equal(needsReadFirstHint(freshBody('corrija todos os testes')), false);
-    assert.equal(needsReadFirstHint(freshBody('the planet')), false);
-    assert.equal(needsReadFirstHint(freshBody('estou penso emo que fazer.')), true);
-    
-    assert.equal(needsReadFirstHint(secondTurnBody), false);
-    assert.equal(needsReadFirstHint(freshBody('Onde paramos?', false)), false); // no file tools
-    assert.equal(needsReadFirstHint(continuationBody), false);
-
-    const bStringSystem = MessagesBody.parse({ model: 'x', messages: [{ role: 'user', content: 'hi' }], system: 'A' });
-    const cString = structuredClone(bStringSystem);
-    const resultString = withReadFirstHint(bStringSystem);
-    assert.deepEqual(bStringSystem, cString);
-    assert.ok(Array.isArray(resultString.messages[0]!.content));
-    assert.ok((resultString.messages[0]!.content as any)[1].text.includes('<system-reminder>'));
-    
-    const bArraySystem = MessagesBody.parse({ model: 'x', messages: [{ role: 'user', content: 'hi' }], system: [{ type: 'text', text: 'A' }] });
-    const cArray = structuredClone(bArraySystem);
-    const resultArray = withReadFirstHint(bArraySystem);
-    assert.deepEqual(bArraySystem, cArray);
-    assert.ok(Array.isArray(resultArray.messages[0]!.content));
-    assert.ok((resultArray.messages[0]!.content as any)[1].text.includes('<system-reminder>'));
-    
-    const bNoSystem = MessagesBody.parse({ model: 'x', messages: [{ role: 'user', content: 'hi' }] });
-    const cNoSystem = structuredClone(bNoSystem);
-    const resultNoSystem = withReadFirstHint(bNoSystem);
-    assert.deepEqual(bNoSystem, cNoSystem);
-    assert.ok(Array.isArray(resultNoSystem.messages[0]!.content));
-    assert.ok((resultNoSystem.messages[0]!.content as any)[1].text.includes('<system-reminder>'));
   });
 });

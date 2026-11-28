@@ -269,8 +269,7 @@ src/
 │   ├── messages-body.ts           # open-schema parsing of the Anthropic body
 │   ├── session-store.ts           # TTL + LRU map
 │   ├── primary-profile.ts         # applies a Claude model + effort to the forwarded body
-│   ├── bandit.ts                  # LinUCB for the cheap route; replay only, not wired into routing
-│   └── read-first-hint.ts         # legacy, not wired into routing
+│   └── bandit.ts                  # LinUCB for the cheap route; replay only, not wired into routing
 ├── providers/                     # executes; every provider answers in Anthropic format
 │   ├── anthropic.ts               # byte-level forwarder (Claude)
 │   ├── breaker.ts                 # per-tier circuit breaker + concurrency cap
@@ -413,10 +412,10 @@ It prints a line like `jev-router ✓ · last: <route> <model> (JEV 0.93) · tod
 
 | Marker | Meaning |
 |---|---|
-| `jev-router ✗ offline` | `/healthz` didn't answer within 500 ms |
+| `jev-router ✗ offline` | `/healthz` didn't answer within 1 s |
 | `⚠ build velho` | `dist/build-info.json` is newer than the build that answers. Run `jev-router reload` |
 | `last: …` | The session's last route, its model, and JEV's P(simple) or the route reason |
-| `today N/M cheap` | Today's routed turns (M), and how many of them the local Ollama hop served (N). Flash, Argon and Cursor turns are not counted in N |
+| `today N/M cheap` | Today's routed turns (M), and how many of them were served off Claude (N): local Ollama, Flash, Argon or Cursor |
 | `ctx 125k` | The context the main agent sent on its last request. From 200k on it turns into `⚠ ctx … → /compact or /clear` |
 | `cota 82% 5h` | The binding Claude quota window. Only with `STATUSLINE_QUOTA=1` |
 | `🤖 2 ⏳ 1h05` | Running subagents and the age of the oldest (needs the agent hook below) |
