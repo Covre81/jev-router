@@ -269,8 +269,7 @@ src/
 │   ├── messages-body.ts           # open-schema parsing of the Anthropic body
 │   ├── session-store.ts           # TTL + LRU map
 │   ├── primary-profile.ts         # applies a Claude model + effort to the forwarded body
-│   ├── bandit.ts                  # LinUCB for the cheap route; replay only, not wired into routing
-│   └── read-first-hint.ts         # legacy, not wired into routing
+│   └── bandit.ts                  # LinUCB for the cheap route; replay only, not wired into routing
 ├── providers/                     # executes; every provider answers in Anthropic format
 │   ├── anthropic.ts               # byte-level forwarder (Claude)
 │   ├── breaker.ts                 # per-tier circuit breaker + concurrency cap
