@@ -61,6 +61,15 @@ describe('CLI tiers: fake or broken tool calls fail the hop instead of ending th
     assert.equal(json.stop_reason, 'end_turn');
   });
 
+  // Regression (2026-11-30): the two transcript markers were not anchored to the line start, so an answer that
+  // merely quoted them (this repository documents them) lost its hop and escalated a tier.
+  it('quoting a transcript marker mid-sentence is not a tool attempt', async () => {
+    for (const text of ['O parser rejeita linhas como `[tool result: x]` no meio do texto.', 'Escreve [assistant called tool Bash] no log.']) {
+      const json = await bodyJson(respond(text, ['Bash']));
+      assert.equal(json.stop_reason, 'end_turn', text);
+    }
+  });
+
   it('a plain Markdown answer passes untouched', async () => {
     const json = await bodyJson(respond('A rota cheap respondeu em 3 s.\n\n- item 1\n- item 2', ['Bash']));
     assert.equal(json.stop_reason, 'end_turn');

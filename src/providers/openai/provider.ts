@@ -24,6 +24,8 @@ export interface OpenAICompatibleOptions {
 // Measured on the P40 (2026-11-30): ~370-500 tok/s on small prompts; an 80k-token prompt took up to ~330 s.
 const PREFILL_TOKENS_PER_S = 240;
 const SLOTS_PROBE_MS = 2_000;
+/** Ends the reason of a first-byte timeout that happened while another client held the slot. */
+export const SLOT_BUSY_SUFFIX = ' (slot busy)';
 
 /** First-byte wait for a prompt of `rawBytes`: prefill time plus 30 s, capped by `maxMs` and the total. */
 export function cheapFirstByteMs(rawBytes: number, maxMs: number, totalMs: number): number {
@@ -90,7 +92,7 @@ export class OpenAICompatibleProvider implements Provider {
       : total; // a non-streamed answer only arrives after the whole generation: only the total applies
     const idle = this.options.idleTimeoutMs ?? total;
     // Asked before our request lands, so a busy slot is someone else's work, not our own prefill.
-    const busy = chat.stream && (await this.slotBusy(req.signal)) ? ' (slot busy)' : '';
+    const busy = chat.stream && (await this.slotBusy(req.signal)) ? SLOT_BUSY_SUFFIX : '';
     const deadline = new AbortController();
     let timedOut: string | undefined;
     let timer: NodeJS.Timeout | undefined;
@@ -102,7 +104,7 @@ export class OpenAICompatibleProvider implements Provider {
     const totalTimer = setTimeout(() => { timedOut = `timeout: total ${total} ms`; deadline.abort(); }, total);
     totalTimer.unref();
     const disarm = () => { clearTimeout(timer); clearTimeout(totalTimer); };
-    arm(req.headersTimeoutMs ?? firstByte, `first-byte-timeout: ${req.headersTimeoutMs ?? firstByte} ms${busy}`);
+    arm(firstByte, `first-byte-timeout: ${firstByte} ms${busy}`);
     let res;
     try {
       res = await request(`${this.options.baseUrl}/chat/completions`, {

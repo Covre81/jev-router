@@ -55,8 +55,8 @@ export function offeredToolNames(body: unknown): string[] {
 
 // The transcript renders past calls as `[assistant called tool …]` / `[tool result: …]` (prompt.ts); a model
 // that writes them itself is narrating a call it never made.
-// Transcript lines we render, or another vendor's tool syntax opening a line (a mention mid-sentence is fine).
-const MIMICKED_CALL_RE = /\[assistant called tool |\[tool result: |^\s*<(?:function_calls|invoke)\b/m;
+// Transcript lines we render, or another vendor's tool syntax, opening a line (a mention mid-sentence is fine).
+const MIMICKED_CALL_RE = /^\s*(?:\[assistant called tool |\[tool result: |<(?:function_calls|invoke)\b)/m;
 
 function fakeToolCall(text: string, toolCalls: readonly ParsedGeminiToolCall[], allowedTools: readonly string[] | undefined): string | undefined {
   if (text.includes('<jev_tool_use>')) return 'malformed jev_tool_use block';

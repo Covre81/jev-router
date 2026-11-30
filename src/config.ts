@@ -119,7 +119,7 @@ const Env = z
     CHEAP_BASE_URL: z.url().optional(),
     CHEAP_API_KEY: z.string().min(1).optional(),
     CHEAP_MODEL: z.string().min(1).optional(),
-    CHEAP_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(8_192),
+    CHEAP_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(6_000),
     CHEAP_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
     // Estimated (bytes/3) over this, the cheap hop is skipped without a request: server context minus a margin.
     CHEAP_MAX_INPUT_TOKENS: z.coerce.number().int().positive().default(90_000),

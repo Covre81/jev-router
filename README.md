@@ -229,7 +229,7 @@ CHEAP_IDLE_TIMEOUT_MS=60000     # gap between data events
 CHEAP_MAX_INPUT_TOKENS=90000    # skip the hop above this estimate
 ```
 
-- **Breaker.** The hop sits behind a breaker with the Gemini defaults, so a dead server costs at most three first-byte waits. An input the model cannot take (image, prompt over `CHEAP_MAX_INPUT_TOKENS`, an over-context 400), or a client abort, does not count as a failure. Neither does a first-byte timeout while llama-server's `/slots` showed the slot already busy with another client: the router asks before each streamed request. Any other server reads as idle, so its timeouts count.
+- **Breaker.** The hop sits behind a breaker (3 failures, 5 minutes). Each failed attempt can wait up to `CHEAP_FIRST_BYTE_MAX_MS` (300 s) for the first byte, so a dead server costs up to three of those before it opens. An input the model cannot take (image, prompt over `CHEAP_MAX_INPUT_TOKENS`, an over-context 400), or a client abort, does not count as a failure. Neither does a first-byte timeout while llama-server's `/slots` showed the slot already busy with another client (the router asks before each streamed request), but three of those in a row open the breaker, because a slot that never frees is a stuck server. Idle and total timeouts always count. Any server without a working `/slots` reads as idle, so its first-byte timeouts count.
 - **Before turning it on:**
   - Check that the model calls tools: Claude Code always offers them.
   - Give the server enough context (`-c` on llama-server) for Claude Code's system prompt and tool schemas, and set `CHEAP_MAX_INPUT_TOKENS` below it.

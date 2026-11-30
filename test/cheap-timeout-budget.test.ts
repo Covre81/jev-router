@@ -21,12 +21,16 @@ describe('cheap route: per-attempt timeout budget', () => {
       open.push(res);
       const mode = req.url?.split('/')[1];
       if (req.url?.endsWith('/slots')) {
-        // llama-server's slot list; only the 'busy' server has a slot already working for someone else
+        // llama-server's slot list; only the 'busy' server has a slot already working for someone else.
+        // The slots* modes break the probe in one way each; the chat endpoint of all of them hangs.
+        if (mode === 'slots500') return void res.writeHead(500).end('boom');
+        if (mode === 'slotsjunk') return void res.writeHead(200).end('<html>not json');
+        if (mode === 'slotsslow') return void open.push(res); // never answers; the probe's own deadline must cut it
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify([{ id: 0, is_processing: mode === 'busy' }]));
+        res.end(JSON.stringify(mode === 'slotsempty' ? [] : mode === 'slotsnofield' ? [{ id: 0 }] : [{ id: 0, is_processing: mode === 'busy' }]));
         return;
       }
-      if (mode === 'hang' || mode === 'busy') return; // never answers
+      if (mode === 'hang' || mode === 'busy' || mode?.startsWith('slots')) return; // never answers
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       if (mode === 'ping') {
         // llama-server while it prefills: headers at once, then only SSE comments
@@ -87,6 +91,26 @@ describe('cheap route: per-attempt timeout budget', () => {
       assert.equal(cheapHopOutcome(res.reason), 'neutral', res.reason);
     }
   });
+
+  // The probe goes to <base without /v1>/slots. Every other test uses a base with no /v1, so this is the real shape.
+  it('a base URL ending in /v1 still finds the busy slot', async () => {
+    const p = new OpenAICompatibleProvider({ baseUrl: `${url}/busy/v1`, apiKey: 'k', model: 'm', maxOutputTokens: 50, timeoutMs: 3_000, firstByteMaxMs: 300, idleTimeoutMs: 300 });
+    const res = await p.send(req());
+    assert.equal(res.kind, 'unavailable');
+    if (res.kind === 'unavailable') assert.equal(cheapHopOutcome(res.reason), 'neutral', res.reason);
+  });
+
+  // A probe that fails any way reads as "slot free", so the timeout counts against the server.
+  for (const mode of ['slots500', 'slotsjunk', 'slotsempty', 'slotsnofield', 'slotsslow']) {
+    it(`a /slots probe answering '${mode}' reads as idle`, async () => {
+      const { res } = await timed(mode);
+      assert.equal(res.kind, 'unavailable');
+      if (res.kind === 'unavailable') {
+        assert.equal(failureCode(res.reason), 'first-byte-timeout', res.reason);
+        assert.equal(cheapHopOutcome(res.reason), 'failure', res.reason);
+      }
+    });
+  }
 
   it('headers plus SSE comment pings, no data, still fail at the first-byte cap', async () => {
     const { res, ms } = await timed('ping');

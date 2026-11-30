@@ -19,6 +19,7 @@ import type { QuotaStore } from '../quota.js';
 import { ModelQuotaState, QUOTA_DEFAULT_COOLDOWN_MS } from '../providers/quota-state.js';
 import { buildTransitionHandoff, withTransitionHandoff } from '../context/transition-handoff.js';
 import { CircuitBreaker } from '../providers/breaker.js';
+import { SLOT_BUSY_SUFFIX } from '../providers/openai/provider.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { hasImageDocumentOrToolChoice, lastHumanText, latestHumanText, parseMessagesBody, reactionOf, type MessagesBody } from '../routing/messages-body.js';
 import type { HopFailure } from '../telemetry/schema.js';
@@ -45,7 +46,7 @@ export interface ServerDeps {
   readonly geminiBreaker?: import('../providers/breaker.js').CircuitBreaker;
   readonly argonBreaker?: import('../providers/breaker.js').CircuitBreaker;
   readonly cursorBreaker?: import('../providers/breaker.js').CircuitBreaker;
-  /** Breaker for the local Ollama; built from CHEAP_BREAKER_* defaults when omitted. */
+  /** Breaker for the local model; built with 3 failures / 5 min / 1 call when omitted. */
   readonly cheapBreaker?: import('../providers/breaker.js').CircuitBreaker;
   /** Log destination override (tests capture hop logs); default is stdout. */
   readonly logStream?: NodeJS.WritableStream;
@@ -107,6 +108,10 @@ export function isQuotaProbe(body: MessagesBody | undefined): boolean {
   return typeof body?.max_tokens === 'number' && body.max_tokens <= 1;
 }
 
+/** Consecutive first-byte timeouts behind a busy slot that open the cheap breaker (the slot is stuck). */
+const CHEAP_BUSY_STRIKES = 3;
+const CHEAP_BUSY_COOLDOWN_MS = 300_000;
+
 /** Failure codes that point at the `agy` process or network rather than at one model. */
 const AGY_UNWELL: ReadonlySet<string> = new Set(['timeout', 'first-byte-timeout', 'idle-timeout', 'network']);
 
@@ -140,7 +145,7 @@ export function cheapHopOutcome(reason: string): 'neutral' | 'failure' {
   if (reason.startsWith('not translatable') || reason === 'aborted' || reason.startsWith('skip-context')) return 'neutral';
   // The single slot is shared with other clients: waiting behind their prefill says nothing about the server's
   // health. A timeout on an idle slot does: that is a hung server.
-  if (reason.startsWith('first-byte-timeout') && reason.endsWith('(slot busy)')) return 'neutral';
+  if (reason.startsWith('first-byte-timeout') && reason.endsWith(SLOT_BUSY_SUFFIX)) return 'neutral';
   if (reason.startsWith('HTTP 400') && reason.includes('exceed_context_size')) return 'neutral';
   return 'failure';
 }
@@ -206,6 +211,9 @@ export function buildServer({
   // ponytail: same defaults as the Gemini breaker (3 failures, 5 min, one call at a time); env knobs when needed.
   // A dead or hung local Ollama then costs at most 3 timeouts instead of one per free turn.
   const cheapBreaker = cheapBreakerOption ?? (providers.cheap ? new CircuitBreaker(3, 300_000, 1) : undefined);
+  // A first-byte timeout behind a busy slot is neutral, but a slot that stays busy is a stuck server too:
+  // CHEAP_BUSY_STRIKES in a row open the breaker.
+  let busyTimeouts = 0;
   const startedAt = new Date().toISOString();
 
   const app = Fastify({
@@ -565,9 +573,14 @@ export function buildServer({
         }
         if (res.kind !== 'response') {
           outcome = cheapHopOutcome(res.reason);
+          if (res.reason.endsWith(SLOT_BUSY_SUFFIX) && ++busyTimeouts >= CHEAP_BUSY_STRIKES) {
+            cheapBreaker.forceOpen(CHEAP_BUSY_COOLDOWN_MS);
+            busyTimeouts = 0;
+          }
           return failed(res.reason);
         }
         outcome = 'success';
+        busyTimeouts = 0;
         return { kind: 'response', result: res };
       } finally {
         cheapBreaker.release(outcome);
