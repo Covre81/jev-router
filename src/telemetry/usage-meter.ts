@@ -25,6 +25,8 @@ export interface MeteredBody {
   toolCalls(): number;
   /** True if the last non-whitespace character of the assistant text is '?' */
   endsWithQuestion(): boolean;
+  /** `performance.now()` when the first chunk passed; undefined if none did. */
+  firstChunkAt(): number | undefined;
   /** Resolves once metering is over (body fully parsed, or abandoned). Never rejects. */
   readonly settled: Promise<void>;
 }
@@ -121,8 +123,10 @@ export function meterAnthropicBody(body: Readable, contentType: string, contentE
     });
   }
 
+  let firstChunkAt: number | undefined;
   const tap = new Transform({
     transform(chunk: Buffer, _enc, done: TransformCallback) {
+      firstChunkAt ??= performance.now();
       if (decoder) decoder.write(chunk);
       else feed(chunk);
       done(null, chunk);
@@ -159,6 +163,7 @@ export function meterAnthropicBody(body: Readable, contentType: string, contentE
     sawErrorEvent: () => errorEvent,
     toolCalls: () => toolCalls,
     endsWithQuestion: () => lastNonSpace === '?',
+    firstChunkAt: () => firstChunkAt,
     settled,
   };
 }

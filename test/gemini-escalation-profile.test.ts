@@ -507,12 +507,12 @@ describe('Server-level Gemini escalation on the wire', () => {
 });
 
 describe('Config GEMINI_TIER_MAX_PROMPT_CHARS default', () => {
-  it('defaults to 3_200_000', () => {
+  it('defaults to 150_000 (UTF-8 bytes, under what agy keeps)', () => {
     const config = loadConfig({
       CHEAP_API_KEY: 'test-key',
       CLASSIFIER: 'heuristic',
       GEMINI_TIER: 'on',
     });
-    assert.equal(config.gemini?.maxPromptChars, 3_200_000);
+    assert.equal(config.gemini?.maxPromptChars, 150_000);
   });
 });

@@ -123,8 +123,8 @@ describe('Quota Substitution Ladder', () => {
     });
 
     assert.equal(res.statusCode, 200);
-    assert.equal(res.headers['x-jev-route'], 'argon; reason=quota-substitute:gemini-3.8-flash-high->gemini-4-argon-low');
-    assert.equal(res.headers['x-jev-substituted-from'], 'gemini-3.8-flash-high');
+    assert.equal(res.headers['x-jev-route'], 'argon; reason=quota-substitute:gemini-4-hydrogen-low->gemini-4-argon-low');
+    assert.equal(res.headers['x-jev-substituted-from'], 'gemini-4-hydrogen-low');
     assert.equal(geminiCalls.length, 2);
     assert.equal(geminiCalls[0]?.model, undefined); // Flash
     assert.equal(geminiCalls[1]?.model, 'gemini-4-argon-low');
@@ -133,7 +133,7 @@ describe('Quota Substitution Ladder', () => {
   it('2. Flash and Argon-low exhausted -> Argon medium wins', async () => {
     let now = 1000;
     const quotaState = new ModelQuotaState(() => now);
-    quotaState.markExhausted('gemini-3.8-flash-high', now + 100_000, 'quota');
+    quotaState.markExhausted('gemini-4-hydrogen-low', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-low', now + 100_000, 'quota');
 
     const geminiCalls: { model?: string | undefined }[] = [];
@@ -166,8 +166,8 @@ describe('Quota Substitution Ladder', () => {
     });
 
     assert.equal(res.statusCode, 200);
-    assert.equal(res.headers['x-jev-route'], 'argon; reason=quota-substitute:gemini-3.8-flash-high->gemini-4-argon-medium');
-    assert.equal(res.headers['x-jev-substituted-from'], 'gemini-3.8-flash-high');
+    assert.equal(res.headers['x-jev-route'], 'argon; reason=quota-substitute:gemini-4-hydrogen-low->gemini-4-argon-medium');
+    assert.equal(res.headers['x-jev-substituted-from'], 'gemini-4-hydrogen-low');
     // Exhausted models (Flash and Argon low) were NEVER called!
     assert.equal(geminiCalls.length, 1);
     assert.equal(geminiCalls[0]?.model, 'gemini-4-argon-medium');
@@ -176,7 +176,7 @@ describe('Quota Substitution Ladder', () => {
   it('3. Flash, Argon low and Argon medium exhausted -> Argon high wins', async () => {
     let now = 1000;
     const quotaState = new ModelQuotaState(() => now);
-    quotaState.markExhausted('gemini-3.8-flash-high', now + 100_000, 'quota');
+    quotaState.markExhausted('gemini-4-hydrogen-low', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-low', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-medium', now + 100_000, 'quota');
 
@@ -210,7 +210,7 @@ describe('Quota Substitution Ladder', () => {
     });
 
     assert.equal(res.statusCode, 200);
-    assert.equal(res.headers['x-jev-route'], 'argon; reason=quota-substitute:gemini-3.8-flash-high->gemini-4-argon-high');
+    assert.equal(res.headers['x-jev-route'], 'argon; reason=quota-substitute:gemini-4-hydrogen-low->gemini-4-argon-high');
     assert.equal(geminiCalls.length, 1);
     assert.equal(geminiCalls[0]?.model, 'gemini-4-argon-high');
   });
@@ -218,7 +218,7 @@ describe('Quota Substitution Ladder', () => {
   it('4. Flash and all Argons exhausted -> agy claude-sonnet-5-5-low wins', async () => {
     let now = 1000;
     const quotaState = new ModelQuotaState(() => now);
-    quotaState.markExhausted('gemini-3.8-flash-high', now + 100_000, 'quota');
+    quotaState.markExhausted('gemini-4-hydrogen-low', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-low', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-medium', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-high', now + 100_000, 'quota');
@@ -253,7 +253,7 @@ describe('Quota Substitution Ladder', () => {
     });
 
     assert.equal(res.statusCode, 200);
-    assert.equal(res.headers['x-jev-route'], 'free; reason=quota-substitute:gemini-3.8-flash-high->claude-sonnet-5-5-low');
+    assert.equal(res.headers['x-jev-route'], 'free; reason=quota-substitute:gemini-4-hydrogen-low->claude-sonnet-5-5-low');
     assert.equal(geminiCalls.length, 1);
     assert.equal(geminiCalls[0]?.model, 'claude-sonnet-5-5-low');
   });
@@ -261,7 +261,7 @@ describe('Quota Substitution Ladder', () => {
   it('5. Flash, all Argons and agy claude exhausted -> Anthropic (floor sonnet low)', async () => {
     let now = 1000;
     const quotaState = new ModelQuotaState(() => now);
-    quotaState.markExhausted('gemini-3.8-flash-high', now + 100_000, 'quota');
+    quotaState.markExhausted('gemini-4-hydrogen-low', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-low', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-medium', now + 100_000, 'quota');
     quotaState.markExhausted('gemini-4-argon-high', now + 100_000, 'quota');
@@ -299,8 +299,8 @@ describe('Quota Substitution Ladder', () => {
     });
 
     assert.equal(res.statusCode, 200);
-    assert.equal(res.headers['x-jev-route'], 'primary; reason=quota-substitute:gemini-3.8-flash-high->claude');
-    assert.equal(res.headers['x-jev-substituted-from'], 'gemini-3.8-flash-high');
+    assert.equal(res.headers['x-jev-route'], 'primary; reason=quota-substitute:gemini-4-hydrogen-low->claude');
+    assert.equal(res.headers['x-jev-substituted-from'], 'gemini-4-hydrogen-low');
     assert.ok(anthropicReceivedBody);
     // Profile is raised to at least floor sonnet low (PR #6 selector gives sonnet medium)
     assert.equal(anthropicReceivedBody.model, 'claude-sonnet-5-5');
@@ -310,7 +310,7 @@ describe('Quota Substitution Ladder', () => {
   it('6. Flash exhausted with ARGON_TIER=off -> skips Argon directly to agy claude-sonnet-5-5-low', async () => {
     let now = 1000;
     const quotaState = new ModelQuotaState(() => now);
-    quotaState.markExhausted('gemini-3.8-flash-high', now + 100_000, 'quota');
+    quotaState.markExhausted('gemini-4-hydrogen-low', now + 100_000, 'quota');
 
     const configArgonOff = loadConfig({
       CHEAP_API_KEY: 'k',
@@ -349,7 +349,7 @@ describe('Quota Substitution Ladder', () => {
     });
 
     assert.equal(res.statusCode, 200);
-    assert.equal(res.headers['x-jev-route'], 'free; reason=quota-substitute:gemini-3.8-flash-high->claude-sonnet-5-5-low');
+    assert.equal(res.headers['x-jev-route'], 'free; reason=quota-substitute:gemini-4-hydrogen-low->claude-sonnet-5-5-low');
     assert.equal(geminiCalls.length, 1);
     assert.equal(geminiCalls[0]?.model, 'claude-sonnet-5-5-low');
   });
@@ -730,7 +730,7 @@ describe('Quota Substitution Ladder', () => {
   it('11. Auto-restore after resetAt expires', async () => {
     let now = 1000;
     const quotaState = new ModelQuotaState(() => now);
-    quotaState.markExhausted('gemini-3.8-flash-high', now + 5000, 'quota: 429');
+    quotaState.markExhausted('gemini-4-hydrogen-low', now + 5000, 'quota: 429');
 
     let flashCalled = false;
     const fakeGemini: Provider = {
@@ -760,7 +760,7 @@ describe('Quota Substitution Ladder', () => {
       headers: { 'content-type': 'application/json' },
       payload: { model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'hi' }] },
     });
-    assert.equal(res1.headers['x-jev-route'], 'argon; reason=quota-substitute:gemini-3.8-flash-high->gemini-4-argon-low');
+    assert.equal(res1.headers['x-jev-route'], 'argon; reason=quota-substitute:gemini-4-hydrogen-low->gemini-4-argon-low');
     assert.equal(flashCalled, false);
 
     // Advance clock past resetAt
@@ -817,6 +817,6 @@ describe('Quota Substitution Ladder', () => {
     assert.equal(body.models['gemini-4-argon-low']?.state, 'exhausted');
     assert.ok(body.models['gemini-4-argon-low']?.until);
     assert.equal(body.models['gemini-4-argon-low']?.reason, 'Individual quota reached');
-    assert.equal(body.models['gemini-3.8-flash-high']?.state, 'ok');
+    assert.equal(body.models['gemini-4-hydrogen-low']?.state, 'ok');
   });
 });

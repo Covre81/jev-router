@@ -145,7 +145,9 @@ describe('Model transition context handoff (TDD)', () => {
     }
   });
 
-  it('contextual injection per provider: preserves Anthropic cache prefix, injects in Gemini preamble, and in OpenAI system', () => {
+  // Regression (2026-11-30): the handoff went into `system`, which changed the prompt prefix on every transition,
+  // so the next model (llama-server KV cache, Anthropic cache) re-paid the whole prompt.
+  it('injects in the last user message: system and earlier messages stay identical, Gemini and OpenAI still see it', () => {
     const handoffBlock = '<session_handoff>\nModel transition: trivial -> gemini\n### Active Session State\n- Files touched: src/cli.ts\n</session_handoff>';
     const originalBody: any = {
       model: 'claude-opus-4-6',
@@ -153,29 +155,41 @@ describe('Model transition context handoff (TDD)', () => {
         { type: 'text', text: 'CORE SYSTEM PROMPT', cache_control: { type: 'ephemeral' } },
         { type: 'text', text: '<env>\nWorking directory: C:\\Dev\\JEV-APP-PC\n</env>' },
       ],
-      messages: [{ role: 'user', content: 'continue' }],
+      messages: [
+        { role: 'user', content: 'primeira' },
+        { role: 'assistant', content: 'ok' },
+        { role: 'user', content: 'continue' },
+      ],
     };
+    const before = JSON.stringify(originalBody);
 
-    const injectedBody = withTransitionHandoff(originalBody, handoffBlock);
+    const injectedBody = withTransitionHandoff(originalBody, handoffBlock) as any;
 
-    // 1. Anthropic: original cached system block is untouched at index 0; handoff is appended
-    assert.deepEqual((injectedBody as any).system[0], {
-      type: 'text',
-      text: 'CORE SYSTEM PROMPT',
-      cache_control: { type: 'ephemeral' },
-    });
-    assert.equal((injectedBody as any).system.at(-1).text, handoffBlock);
+    assert.equal(JSON.stringify(originalBody), before, 'input not mutated');
+    assert.deepEqual(injectedBody.system, originalBody.system, 'system is byte-identical');
+    assert.deepEqual(injectedBody.messages.slice(0, -1), originalBody.messages.slice(0, -1), 'earlier messages untouched');
+    assert.deepEqual(injectedBody.messages.at(-1).content, [
+      { type: 'text', text: 'continue' },
+      { type: 'text', text: handoffBlock },
+    ]);
 
-    // 2. Gemini: renderGeminiPrompt includes <session_handoff> in preamble but NOT 'CORE SYSTEM PROMPT'
     const geminiPrompt = renderGeminiPrompt(injectedBody, 200_000)!;
     assert.ok(!geminiPrompt.includes('CORE SYSTEM PROMPT'));
-    assert.ok(geminiPrompt.includes('<session_handoff>'));
     assert.ok(geminiPrompt.includes('Model transition: trivial -> gemini'));
 
-    // 3. OpenAI (Gemma / GPT-OSS): toChatCompletion places <session_handoff> in the initial system message
-    const chatReq = toChatCompletion(injectedBody, { model: 'gemma4:31b-cloud', maxOutputTokens: 4096 });
-    assert.equal(chatReq.messages[0]?.role, 'system');
-    assert.ok(chatReq.messages[0]?.content.includes('<session_handoff>'));
+    const chatReq = toChatCompletion(injectedBody, { model: 'inkling-2-mini', maxOutputTokens: 4096 });
+    assert.ok(JSON.stringify(chatReq.messages.at(-1)).includes('<session_handoff>'));
+  });
+
+  it('a tool_result message keeps tool_result first and gets the handoff after it', () => {
+    const body: any = { model: 'm', messages: [
+      { role: 'user', content: 'leia' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x' }] },
+    ] };
+    const out = withTransitionHandoff(body, '<session_handoff>h</session_handoff>') as any;
+    assert.equal(out.messages.at(-1).content[0].type, 'tool_result');
+    assert.equal(out.messages.at(-1).content[1].text, '<session_handoff>h</session_handoff>');
   });
 
   it('Router detects one-shot model transitions (both escalating and de-escalating) and does not re-trigger on same-tier turns', async () => {

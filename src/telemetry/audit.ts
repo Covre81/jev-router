@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream';
 import type { ServerResponse } from 'node:http';
 import type { RouteDecision } from '../routing/router.js';
 import type { TelemetrySink } from './recorder.js';
-import type { JevDecision, Outcome } from './schema.js';
+import type { HopFailure, JevDecision, Outcome } from './schema.js';
 import { meterAnthropicBody, type MeteredBody } from './usage-meter.js';
 
 /** What the server knows about an exchange before the upstream answers. */
@@ -40,6 +40,10 @@ export interface ExchangeContext {
     rateLimitHeaders?: string;
     failure?: string;
   } | undefined;
+  /** Shared with the handler, which keeps appending until the exchange is recorded. */
+  readonly hops?: readonly HopFailure[] | undefined;
+  /** Human request driving the exchange, found past tool_result continuations. */
+  readonly turnText?: string | undefined;
 }
 
 export interface UpstreamOutcome {
@@ -179,6 +183,7 @@ export function auditExchange(
           usage: metered.usage(),
           toolCalls: metered.toolCalls(),
           endsWithQuestion: metered.endsWithQuestion(),
+          firstChunkAt: metered.firstChunkAt(),
         });
       } catch (err) {
         onError(err);
@@ -220,6 +225,7 @@ function record(
     usage: ReturnType<MeteredBody['usage']>;
     toolCalls: number | null;
     endsWithQuestion: boolean;
+    firstChunkAt?: number | undefined;
   },
 ): void {
   const cheap = decision.route === 'cheap';
@@ -267,5 +273,8 @@ function record(
     upstreamFailure: ctx.upstream?.failure ?? null,
     prevToolErrors: ctx.reaction?.toolErrors ?? null,
     prevInterrupted: ctx.reaction?.interrupted ?? null,
+    hops: ctx.hops ?? null,
+    ttfbMs: result.firstChunkAt === undefined ? null : Math.round(result.firstChunkAt - ctx.startedAt),
+    turnId: promptHash(ctx.turnText),
   });
 }

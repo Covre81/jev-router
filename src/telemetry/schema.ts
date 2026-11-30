@@ -99,6 +99,20 @@ export interface RouterLog {
   readonly prevToolErrors?: number | null;
   /** That message was Claude Code's "[Request interrupted by user…]". */
   readonly prevInterrupted?: boolean | null;
+  /** Hops that failed before the one that answered, in order; null when none failed. */
+  readonly hops?: readonly HopFailure[] | null;
+  /** Request received → first byte of the answer passed to the client. */
+  readonly ttfbMs?: number | null;
+  /** sha256 of the human request driving this exchange, tool_result continuations included. */
+  readonly turnId?: string | null;
+}
+
+export interface HopFailure {
+  readonly hop: string;
+  readonly ms: number;
+  readonly failure: string;
+  /** Raw reason, capped (the `not translatable` cause, an HTTP 400 body). */
+  readonly detail: string;
 }
 
 export type NewRouterLog = Pick<RouterLog, 'createdAt' | 'finalProvider' | 'routeReason' | 'outcome' | 'latencyMs'> &
@@ -192,6 +206,11 @@ export const MIGRATIONS: readonly string[] = [
   // The user's reaction to the previous turn travels on the next row of the session.
   `ALTER TABLE router_logs ADD prev_tool_errors integer;
   ALTER TABLE router_logs ADD prev_interrupted integer;`,
+  // Every failed hop of a turn, not only the last one; turn_id groups a tool loop under its human request.
+  `ALTER TABLE router_logs ADD hops text;
+  ALTER TABLE router_logs ADD ttfb_ms integer;
+  ALTER TABLE router_logs ADD turn_id text;
+  CREATE INDEX router_logs_turn_id_idx ON router_logs (turn_id);`,
 ];
 
 /**
@@ -217,14 +236,16 @@ export const INSERT_ROUTER_LOG = `INSERT INTO router_logs (
   fallback_triggered, tools_offered, tool_calls, inspection_miss, quota_utilization,
   cc_session_id, agent_type, prompt_id, compaction, system_hash, tools_hash, system_chars, tools_chars,
   max_tokens, thinking_type, thinking_budget, effort, cache_write_5m_tokens, cache_write_1h_tokens,
-  upstream_status, upstream_ratelimit_headers, upstream_failure, prev_tool_errors, prev_interrupted
+  upstream_status, upstream_ratelimit_headers, upstream_failure, prev_tool_errors, prev_interrupted,
+  hops, ttfb_ms, turn_id
 ) VALUES (
   @createdAt, @sessionId, @humanPromptHash, @jevDecision, @finalProvider, @model, @requestedModel, @routeReason,
   @requestClass, @httpStatus, @outcome, @tokensIn, @tokensOut, @cacheReadTokens, @cacheWriteTokens, @latencyMs,
   @fallbackTriggered, @toolsOffered, @toolCalls, @inspectionMiss, @quotaUtilization,
   @ccSessionId, @agentType, @promptId, @compaction, @systemHash, @toolsHash, @systemChars, @toolsChars,
   @maxTokens, @thinkingType, @thinkingBudget, @effort, @cacheWrite5mTokens, @cacheWrite1hTokens,
-  @upstreamStatus, @upstreamRatelimitHeaders, @upstreamFailure, @prevToolErrors, @prevInterrupted
+  @upstreamStatus, @upstreamRatelimitHeaders, @upstreamFailure, @prevToolErrors, @prevInterrupted,
+  @hops, @ttfbMs, @turnId
 )`;
 
 /** Named parameters for INSERT_ROUTER_LOG: dates as epoch ms, JSON as text, booleans as 0/1. */
@@ -269,4 +290,7 @@ export const insertParams = (r: NewRouterLog) => ({
   upstreamFailure: r.upstreamFailure ?? null,
   prevToolErrors: r.prevToolErrors ?? null,
   prevInterrupted: r.prevInterrupted == null ? null : r.prevInterrupted ? 1 : 0,
+  hops: r.hops && r.hops.length > 0 ? JSON.stringify(r.hops) : null,
+  ttfbMs: r.ttfbMs ?? null,
+  turnId: r.turnId ?? null,
 });

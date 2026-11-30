@@ -207,6 +207,9 @@ describe('real-use fixes (A and C)', () => {
       assert.equal(failureCode('network: upstream response headers deadline exceeded'), 'timeout');
       assert.equal(failureCode('not translatable: x'), 'not translatable');
       assert.equal(failureCode('bad response: y'), 'bad response');
+      // Regression (2026-11-30): a broken or fake tool call was logged as 'other', its cause only in the detail.
+      assert.equal(failureCode('tool attempt: malformed <jev_tool_use> block'), 'tool-attempt');
+      assert.equal(failureCode('tool attempt: unknown tool emptyTrash'), 'tool-attempt');
     });
   });
 });

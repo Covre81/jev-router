@@ -169,16 +169,16 @@ When on, JEV's score also picks the Claude model and effort for a session's main
 | Variable | Default | |
 |---|---|---|
 | `GEMINI_TIER` | `off` | Flash and the whole `agy` path |
-| `GEMINI_TIER_MODEL` | `gemini-3.8-flash-high` | Flash model id |
+| `GEMINI_TIER_MODEL` | `gemini-4-hydrogen-low` | Model of the "Flash" slot (the name is historical) |
 | `GEMINI_TIER_BIN` | `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows, `agy` elsewhere | |
 | `GEMINI_TIER_TIMEOUT_MS` | `300000` | Hard limit per hop |
 | `GEMINI_TIER_MIN_TEXT_ONLY` / `_PRESSURE_MIN_TEXT_ONLY` | `0.8` / `0.6` | Text-only bar for Claude sessions |
 | `GEMINI_TIER_FROM_PRIMARY` | `true` | Score human turns of Claude sessions for Flash |
 | `GEMINI_TIER_MAX_CONCURRENCY` | `1` | Busy = skip, never queue |
-| `GEMINI_TIER_MAX_PROMPT_CHARS` | `3200000` | Older messages are omitted past it |
+| `GEMINI_TIER_MAX_PROMPT_CHARS` | `150000` | Budget in UTF-8 bytes; older messages are omitted past it (agy drops input past ~187 KB) |
 | `GEMINI_TIER_HOME` | `~/.jev-router/agy-home` | Isolated `agy` profile |
 | `ARGON_TIER` | `on` | Needs `GEMINI_TIER=on` |
-| `ARGON_MODEL_LOW` / `_MEDIUM` / `_HIGH` | `gemini-4-argon-low` / `-medium` / `-high` | Any `agy models` id, e.g. the Hydrogen profiles |
+| `ARGON_MODEL_LOW` / `_MEDIUM` / `_HIGH` | `gemini-4-neon-medium` / `gemini-4-carbon-medium` / `gemini-4-neon-high` | Any `agy models` id. Argon and Gemini 3.8 Flash left `agy` on 2026-11-30; the slot names are historical |
 | `AGY_CLAUDE_SUBSTITUTE` | `on` | Claude-through-`agy` step of the quota ladder |
 
 On Linux, `agy` can be a wrapper script that runs the binary on another host. This repository's author runs it over `ssh` because the laptop's CPU lacks an instruction `agy` needs. The router only needs a `GEMINI_TIER_BIN` that behaves like `agy`.
@@ -209,7 +209,7 @@ The runner starts the bundled Node directly:
 | `CURSOR_CODING` | `on` | Send coding turns to Cursor (otherwise Cursor is cascade-only) |
 | `CURSOR_CODING_MAX_TEXT_ONLY` / `_MIN_MASS` | `0.75` / `0.5` | Coding-turn test |
 
-### Local Ollama (`CHEAP_ROUTE`)
+### Local model (`CHEAP_ROUTE`)
 
 This is an optional hop to any OpenAI-compatible `/chat/completions` endpoint. It is meant for a model on your own GPU server, and it is off by default (`CHEAP_ROUTE=off`). It only ever sees turns the router already sent to Flash, so turns with images, documents, a forced `tool_choice` or a risk veto never reach it.
 
@@ -222,15 +222,18 @@ This is an optional hop to any OpenAI-compatible `/chat/completions` endpoint. I
 CHEAP_ROUTE=fallback
 CHEAP_BASE_URL=http://<gpu-server>:11434/v1
 CHEAP_API_KEY=<bearer the server expects>
-CHEAP_MODEL=qwen3-coder:30b
-CHEAP_TIMEOUT_MS=60000
+CHEAP_MODEL=inkling-2-mini
+CHEAP_TIMEOUT_MS=600000         # whole attempt
+CHEAP_FIRST_BYTE_MAX_MS=300000  # cap on the prefill-scaled wait for the first data event
+CHEAP_IDLE_TIMEOUT_MS=60000     # gap between data events
+CHEAP_MAX_INPUT_TOKENS=90000    # skip the hop above this estimate
 ```
 
-- **Breaker.** The hop sits behind a breaker with the Gemini defaults, so a dead server costs at most three `CHEAP_TIMEOUT_MS` waits. An input the model cannot take, or a client abort, does not count as a failure.
+- **Breaker.** The hop sits behind a breaker with the Gemini defaults, so a dead server costs at most three first-byte waits. An input the model cannot take (image, prompt over `CHEAP_MAX_INPUT_TOKENS`, an over-context 400), or a client abort, does not count as a failure. Neither does a first-byte timeout while llama-server's `/slots` showed the slot already busy with another client: the router asks before each streamed request. Any other server reads as idle, so its timeouts count.
 - **Before turning it on:**
-  - Check that the model calls tools (`ollama show <model>` lists `tools`): Claude Code always offers them.
-  - Set `OLLAMA_CONTEXT_LENGTH` on the server, or Ollama silently truncates Claude Code's system prompt and tool schemas.
-  - Measure the cold prefill. A ~24k-token prompt on a Tesla P40 takes about 68 s, which is why this repository runs `fallback` instead of `first`.
+  - Check that the model calls tools: Claude Code always offers them.
+  - Give the server enough context (`-c` on llama-server) for Claude Code's system prompt and tool schemas, and set `CHEAP_MAX_INPUT_TOKENS` below it.
+  - Measure the cold prefill. On a Tesla P40 an 80k-token prompt took up to ~330 s to start answering; the first-byte wait assumes 240 tokens/s.
 - **Telemetry.** Served turns show `route: cheap` (`cheap:local-first` / `cheap:local-fallback`). Failures appear as `upstream_failure = 'cheap:<code>'`.
 
 **Translation for this hop: shallow, but never lossy.** Anthropic Messages are mapped 1:1 to Chat Completions:

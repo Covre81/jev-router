@@ -64,6 +64,22 @@ function renderClientTools(tools: unknown[]): string {
   return lines.length > 1 ? lines.join('\n') + '\n\n' : '';
 }
 
+const MAX_TASK_CHARS = 4_000;
+
+/** Text of the newest user message a human wrote (tool_result-only turns skipped), without reminders or handoff. */
+function latestHumanRequest(body: MessagesBody): string {
+  for (let i = body.messages.length - 1; i >= 0; i--) {
+    const m = body.messages[i]!;
+    if (m.role !== 'user') continue;
+    const raw = typeof m.content === 'string'
+      ? m.content
+      : m.content.flatMap((b) => (b.type === 'text' && typeof b.text === 'string' ? [b.text] : [])).join('\n');
+    const text = raw.replace(SYSTEM_REMINDER, '').replace(ENV_OR_HANDOFF_BLOCK, '').trim();
+    if (text) return text.length > MAX_TASK_CHARS ? `${text.slice(0, MAX_TASK_CHARS)}...` : text;
+  }
+  return '';
+}
+
 export function renderGeminiPrompt(
   body: MessagesBody,
   maxChars: number,
@@ -169,21 +185,28 @@ export function renderGeminiPrompt(
     }
   }
 
-  const preamble = preambleText + envSection + finalReminders;
+  const task = latestHumanRequest(body);
+  const taskSection = task ? `REQUEST THAT STARTED THIS EXCHANGE (for reference; the transcript below shows what is already done, continue from its end):\n${task}\n\n` : '';
+  const preamble = preambleText + envSection + finalReminders + taskSection;
 
-  // Budget
+  // Budget in UTF-8 bytes: agy keeps the first ~187 KB of its input and drops the end, where the latest
+  // message sits, so history is dropped from the front here instead.
+  const OMITTED = '[earlier conversation omitted]\n\n';
+  const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
   let prompt = preamble;
   const kept: string[] = [];
-  let chars = preamble.length;
-  
+  let used = bytes(preamble);
+
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!;
-    if (chars + msg.length > maxChars) {
+    const cost = bytes(msg);
+    const markerCost = i > 0 ? bytes(OMITTED) : 0; // room for the marker if older messages get dropped
+    if (used + cost + markerCost > maxChars) {
       if (kept.length === 0) return undefined; // latest message alone doesn't fit
-      kept.unshift("[earlier conversation omitted]\n\n");
+      kept.unshift(OMITTED);
       break;
     }
-    chars += msg.length;
+    used += cost;
     kept.unshift(msg);
   }
   

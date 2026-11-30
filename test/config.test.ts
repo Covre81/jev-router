@@ -97,7 +97,10 @@ describe('Ollama / cheap keys ignored if present', () => {
       apiKey: 'ollama',
       model: 'gpt-oss:20b-cloud',
       maxOutputTokens: 8_192,
-      timeoutMs: 60_000,
+      timeoutMs: 600_000,
+      maxInputTokens: 90_000,
+      firstByteMaxMs: 300_000,
+      idleTimeoutMs: 60_000,
     });
   });
 
@@ -119,7 +122,10 @@ describe('Ollama / cheap keys ignored if present', () => {
       apiKey: 'ollama',
       model: 'gpt-oss:20b-cloud',
       maxOutputTokens: 8_192,
-      timeoutMs: 60_000,
+      timeoutMs: 600_000,
+      maxInputTokens: 90_000,
+      firstByteMaxMs: 300_000,
+      idleTimeoutMs: 60_000,
     });
   });
 
@@ -132,9 +138,9 @@ describe('New defaults', () => {
   it('provides expected defaults for Argon, Cursor, timeouts, and Gemini', () => {
     const config = loadConfig(base);
     assert.equal(config.argon.enabled, true);
-    assert.equal(config.argon.modelLow, 'gemini-4-argon-low');
-    assert.equal(config.argon.modelMedium, 'gemini-4-argon-medium');
-    assert.equal(config.argon.modelHigh, 'gemini-4-argon-high');
+    assert.equal(config.argon.modelLow, 'gemini-4-neon-medium');
+    assert.equal(config.argon.modelMedium, 'gemini-4-carbon-medium');
+    assert.equal(config.argon.modelHigh, 'gemini-4-neon-high');
 
     assert.equal(config.cursorCoding, true);
     assert.equal(config.cursorCodingMaxTextOnly, 0.75);
@@ -149,6 +155,6 @@ describe('New defaults', () => {
 
     const geminiOn = loadConfig({ ...base, GEMINI_TIER: 'on' });
     assert.equal(geminiOn.gemini?.timeoutMs, 300_000);
-    assert.equal(geminiOn.gemini?.model, 'gemini-3.8-flash-high');
+    assert.equal(geminiOn.gemini?.model, 'gemini-4-hydrogen-low');
   });
 });

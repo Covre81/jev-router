@@ -20,7 +20,8 @@ import { ModelQuotaState, QUOTA_DEFAULT_COOLDOWN_MS } from '../providers/quota-s
 import { buildTransitionHandoff, withTransitionHandoff } from '../context/transition-handoff.js';
 import { CircuitBreaker } from '../providers/breaker.js';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { hasImageDocumentOrToolChoice, latestHumanText, parseMessagesBody, reactionOf, type MessagesBody } from '../routing/messages-body.js';
+import { hasImageDocumentOrToolChoice, lastHumanText, latestHumanText, parseMessagesBody, reactionOf, type MessagesBody } from '../routing/messages-body.js';
+import type { HopFailure } from '../telemetry/schema.js';
 import { withPrimaryProfile } from '../routing/primary-profile.js';
 import type { RouteDecision, RouteReason, Router } from '../routing/router.js';
 import { auditExchange, auditFailure, type ExchangeContext } from '../telemetry/audit.js';
@@ -115,6 +116,8 @@ export function failureCode(reason: string): string {
     if (match) return match[0];
   }
   const low = reason.toLowerCase();
+  // First: the tool name after it may contain "empty" or "timeout".
+  if (low.startsWith('tool attempt')) return 'tool-attempt';
   if (low.startsWith('quota')) return 'quota';
   if (low.includes('first-byte-timeout')) return 'first-byte-timeout';
   if (low.includes('idle-timeout')) return 'idle-timeout';
@@ -125,7 +128,21 @@ export function failureCode(reason: string): string {
   if (low.startsWith('not translatable')) return 'not translatable';
   if (low.startsWith('bad response')) return 'bad response';
   if (low === 'aborted') return 'aborted';
+  if (low.startsWith('skip-context')) return 'skip-context';
   return 'other';
+}
+
+/**
+ * Breaker outcome of a failed cheap hop. An input the local model cannot take (an image in the history,
+ * a prompt over its context) says nothing about the server's health, so it must not open the breaker.
+ */
+export function cheapHopOutcome(reason: string): 'neutral' | 'failure' {
+  if (reason.startsWith('not translatable') || reason === 'aborted' || reason.startsWith('skip-context')) return 'neutral';
+  // The single slot is shared with other clients: waiting behind their prefill says nothing about the server's
+  // health. A timeout on an idle slot does: that is a hung server.
+  if (reason.startsWith('first-byte-timeout') && reason.endsWith('(slot busy)')) return 'neutral';
+  if (reason.startsWith('HTTP 400') && reason.includes('exceed_context_size')) return 'neutral';
+  return 'failure';
 }
 
 class StreamKeepAlive {
@@ -243,7 +260,7 @@ export function buildServer({
 
   app.get('/healthz', async () => {
     const knownModels = [
-      config.gemini?.model ?? 'gemini-3.8-flash-high',
+      config.gemini?.model ?? 'gemini-4-hydrogen-low',
       config.argon.modelLow,
       config.argon.modelMedium,
       config.argon.modelHigh,
@@ -323,9 +340,11 @@ export function buildServer({
 
     let upstreamFailureState: { failure?: string; status?: number; rateLimitHeaders?: string } | undefined;
 
+    const hops: HopFailure[] = [];
     const logHopFailure = (hop: 'flash' | 'argon' | 'agy-claude' | 'cursor' | 'claude' | 'cheap', rawReason: string, durationMs: number) => {
-      const code = failureCode(rawReason);
-      req.log.warn({ hop, reason: code, detail: rawReason.slice(0, 200), ms: Math.round(durationMs) }, 'hop failed');
+      const entry = { hop, ms: Math.round(durationMs), failure: failureCode(rawReason), detail: rawReason.slice(0, 200) };
+      hops.push(entry);
+      req.log.warn({ hop, reason: entry.failure, detail: entry.detail, ms: entry.ms }, 'hop failed');
     };
 
     const exchange = (route: Route, modelOverride?: string, effortOverride?: string): ExchangeContext => {
@@ -367,7 +386,7 @@ export function buildServer({
           route === 'primary'
             ? (modelOverride ?? base.body!.model)
             : route === 'free' || route === 'gemini'
-              ? (modelOverride ?? config.gemini?.model ?? 'gemini-3.8-flash-high')
+              ? (modelOverride ?? config.gemini?.model ?? 'gemini-4-hydrogen-low')
               : route === 'argon'
                 ? (modelOverride ?? config.argon.modelMedium)
                 : (modelOverride ?? config.cursor?.model ?? 'auto'),
@@ -380,6 +399,8 @@ export function buildServer({
         quotaUtilization: quota?.current()?.utilization,
         diagnostics,
         upstream: upstreamFailureState,
+        hops,
+        turnText: lastHumanText(base.body!),
       };
     };
 
@@ -465,7 +486,7 @@ export function buildServer({
       | { kind: 'failed'; reason: 'failover:gemini-unavailable' };
 
     const tryFlash = async (r: ProviderRequest): Promise<FlashResult> => {
-      const flashModel = config.gemini?.model ?? 'gemini-3.8-flash-high';
+      const flashModel = config.gemini?.model ?? 'gemini-4-hydrogen-low';
       if (!quotaState.isAvailable(flashModel)) {
         return { kind: 'quota', resetAt: 0 };
       }
@@ -543,8 +564,7 @@ export function buildServer({
           return failed(err instanceof Error ? err.message : String(err));
         }
         if (res.kind !== 'response') {
-          // An input the local model cannot take (e.g. an image in the history) says nothing about its health.
-          if (res.reason.startsWith('not translatable') || res.reason === 'aborted') outcome = 'neutral';
+          outcome = cheapHopOutcome(res.reason);
           return failed(res.reason);
         }
         outcome = 'success';
@@ -701,7 +721,7 @@ export function buildServer({
     ) => {
       if (keepAlive) keepAlive.stop();
 
-      const servedModel = exch?.model ?? (dec.route === 'primary' ? base.body!.model : config.gemini?.model ?? 'gemini-3.8-flash-high');
+      const servedModel = exch?.model ?? (dec.route === 'primary' ? base.body!.model : config.gemini?.model ?? 'gemini-4-hydrogen-low');
       const servedEffort = exch?.effort;
       req.log.info(
         {
@@ -870,7 +890,7 @@ export function buildServer({
         return safeRelay(flashRes.result, decision, exchange('free', config.gemini?.model));
       }
 
-      const flashModel = config.gemini?.model ?? 'gemini-3.8-flash-high';
+      const flashModel = config.gemini?.model ?? 'gemini-4-hydrogen-low';
       if (flashRes.kind === 'quota') {
         // Flash exhausted substitution ladder
         if (config.argon.enabled) {

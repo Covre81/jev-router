@@ -374,27 +374,16 @@ export async function buildTransitionHandoff(options: {
 }
 
 /**
- * Injects the `<session_handoff>` block into `body.system` without mutating
- * any existing prompt-cached system blocks.
- * - Anthropic (`primary`): receives it as the trailing system block after cached blocks.
- * - Gemini (`gemini`): `renderGeminiPrompt` extracts `<session_handoff>` into its preamble.
- * - OpenAI (`trivial` / `standard`): `toChatCompletion` includes it in the initial `system` message.
+ * Appends the `<session_handoff>` block to the last user message. `system` and the earlier messages stay
+ * byte-identical, so the prompt prefix the next model has cached (llama-server KV, Anthropic cache) still
+ * matches; in `system` it changed the prefix and every transition re-paid the whole prompt. Being in the
+ * latest message also keeps it inside agy's cut, which drops the end of an oversize prompt.
  */
 export function withTransitionHandoff(body: MessagesBody, handoffBlock: string): MessagesBody {
-  const existing = body['system'];
-  let nextSystem: unknown[];
-  if (typeof existing === 'string') {
-    nextSystem = existing.length > 0
-      ? [{ type: 'text', text: existing }, { type: 'text', text: handoffBlock }]
-      : [{ type: 'text', text: handoffBlock }];
-  } else if (Array.isArray(existing)) {
-    nextSystem = [...existing, { type: 'text', text: handoffBlock }];
-  } else {
-    nextSystem = [{ type: 'text', text: handoffBlock }];
-  }
-
-  return {
-    ...body,
-    system: nextSystem,
-  };
+  const last = body.messages.at(-1);
+  if (!last || last.role !== 'user') return body; // a Messages request always ends on a user turn
+  const content = typeof last.content === 'string' ? [{ type: 'text' as const, text: last.content }] : last.content;
+  // Appended, not prepended: tool_result blocks must open the message.
+  const next = { ...last, content: [...content, { type: 'text' as const, text: handoffBlock }] };
+  return { ...body, messages: [...body.messages.slice(0, -1), next] } as MessagesBody;
 }

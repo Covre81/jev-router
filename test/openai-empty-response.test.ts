@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { promptHash } from '../src/telemetry/audit.js';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
@@ -159,6 +160,11 @@ describe('cheap provider: empty answer is a failure, not a response', () => {
       const turn = logs.find((l) => l.requestClass !== 'auxiliary' && l.finalProvider === 'anthropic');
       assert.ok(turn, 'the turn served by Claude is logged');
       assert.equal(turn.upstreamFailure, 'cheap:empty');
+      // Every failed hop is kept with its raw reason, not only the last code.
+      assert.deepEqual(turn.hops.map((h: any) => [h.hop, h.failure]), [['cheap', 'empty']]);
+      assert.match(turn.hops[0].detail, /^empty response/);
+      assert.equal(typeof turn.ttfbMs, 'number');
+      assert.equal(turn.turnId, promptHash('quanto é 2 + 2?'));
     } finally {
       await proxy.close();
     }

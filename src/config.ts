@@ -77,20 +77,20 @@ const Env = z
     TELEMETRY_DB_PATH: z.string().min(1).optional(),
     GEMINI_TIER: z.enum(['off', 'on']).default('off'),
     GEMINI_TIER_BIN: z.string().optional(),
-    GEMINI_TIER_MODEL: z.string().default('gemini-3.8-flash-high'),
+    GEMINI_TIER_MODEL: z.string().default('gemini-4-hydrogen-low'),
     GEMINI_TIER_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
     GEMINI_TIER_MIN_TEXT_ONLY: z.coerce.number().min(0).max(1).default(0.8),
     GEMINI_TIER_PRESSURE_MIN_TEXT_ONLY: z.coerce.number().min(0).max(1).default(0.6),
     GEMINI_TIER_FROM_PRIMARY: bool.default(true),
     GEMINI_TIER_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
-    GEMINI_TIER_MAX_PROMPT_CHARS: z.coerce.number().int().positive().default(3_200_000),
+    GEMINI_TIER_MAX_PROMPT_CHARS: z.coerce.number().int().positive().default(150_000), // UTF-8 bytes; agy drops input past ~187 KB
     GEMINI_TIER_BREAKER_FAILURES: z.coerce.number().int().min(1).default(3),
     GEMINI_TIER_BREAKER_COOLDOWN_MS: z.coerce.number().int().positive().default(300_000),
     GEMINI_TIER_HOME: z.string().optional(), // defaults to <jevHome()>/agy-home in loadConfig
     ARGON_TIER: z.enum(['off', 'on']).default('on'),
-    ARGON_MODEL_LOW: z.string().default('gemini-4-argon-low'),
-    ARGON_MODEL_MEDIUM: z.string().default('gemini-4-argon-medium'),
-    ARGON_MODEL_HIGH: z.string().default('gemini-4-argon-high'),
+    ARGON_MODEL_LOW: z.string().default('gemini-4-neon-medium'),
+    ARGON_MODEL_MEDIUM: z.string().default('gemini-4-carbon-medium'),
+    ARGON_MODEL_HIGH: z.string().default('gemini-4-neon-high'),
     // Argon reasons silently for long stretches: its own no-output limits (Flash/Cursor keep TIER_*).
     ARGON_FIRST_BYTE_TIMEOUT_MS: z.coerce.number().int().positive().default(180_000),
     ARGON_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(180_000),
@@ -120,7 +120,12 @@ const Env = z
     CHEAP_API_KEY: z.string().min(1).optional(),
     CHEAP_MODEL: z.string().min(1).optional(),
     CHEAP_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(8_192),
-    CHEAP_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+    CHEAP_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
+    // Estimated (bytes/3) over this, the cheap hop is skipped without a request: server context minus a margin.
+    CHEAP_MAX_INPUT_TOKENS: z.coerce.number().int().positive().default(90_000),
+    // First byte = estimated prefill + 30 s, capped here; CHEAP_TIMEOUT_MS is the whole attempt.
+    CHEAP_FIRST_BYTE_MAX_MS: z.coerce.number().int().positive().default(300_000),
+    CHEAP_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
   })
   .superRefine((env, ctx) => {
     if (env.QUOTA_CRITICAL < env.QUOTA_PRESSURE) {
@@ -283,6 +288,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
             model: e.CHEAP_MODEL!,
             maxOutputTokens: e.CHEAP_MAX_OUTPUT_TOKENS,
             timeoutMs: e.CHEAP_TIMEOUT_MS,
+            maxInputTokens: e.CHEAP_MAX_INPUT_TOKENS,
+            firstByteMaxMs: e.CHEAP_FIRST_BYTE_MAX_MS,
+            idleTimeoutMs: e.CHEAP_IDLE_TIMEOUT_MS,
           }
         : undefined,
     timeouts: {

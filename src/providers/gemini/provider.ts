@@ -46,18 +46,45 @@ export function parseGeminiToolCalls(rawText: string): {
   };
 }
 
+/** Names of the tools the client offered in body.tools (empty when none). */
+export function offeredToolNames(body: unknown): string[] {
+  const tools = (body as { tools?: unknown } | undefined)?.tools;
+  if (!Array.isArray(tools)) return [];
+  return tools.flatMap((t) => (t && typeof (t as { name?: unknown }).name === 'string' ? [(t as { name: string }).name] : []));
+}
+
+// The transcript renders past calls as `[assistant called tool …]` / `[tool result: …]` (prompt.ts); a model
+// that writes them itself is narrating a call it never made.
+// Transcript lines we render, or another vendor's tool syntax opening a line (a mention mid-sentence is fine).
+const MIMICKED_CALL_RE = /\[assistant called tool |\[tool result: |^\s*<(?:function_calls|invoke)\b/m;
+
+function fakeToolCall(text: string, toolCalls: readonly ParsedGeminiToolCall[], allowedTools: readonly string[] | undefined): string | undefined {
+  if (text.includes('<jev_tool_use>')) return 'malformed jev_tool_use block';
+  if (MIMICKED_CALL_RE.test(text)) return 'mimicked transcript tool call';
+  if (allowedTools && allowedTools.length > 0) {
+    const unknown = toolCalls.find((c) => !allowedTools.includes(c.name));
+    if (unknown) return `unknown tool ${unknown.name}`;
+  }
+  return undefined;
+}
+
 /** Anthropic JSON/SSE synthesis shared by the CLI-backed tiers (Gemini, Cursor). */
 export function anthropicResponseFromCliText(opts: {
   readonly rawText: string;
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
   readonly model: string;
   readonly stream: boolean | undefined;
+  /** Tool names the client offered (body.tools); a call outside this list fails the hop. */
+  readonly allowedTools?: readonly string[];
 }): ProviderResult {
   const rawText = opts.rawText.trim();
   const { text, toolCalls } = parseGeminiToolCalls(rawText);
   if (toolCalls.length === 0 && (text.startsWith('JEV_NEEDS_TOOLS') || text === 'JEV_NEEDS_TOOLS')) {
     return { kind: 'unavailable', reason: 'model asked for tools' };
   }
+  // Ending the turn on these would print a tool call that never runs; fail the hop so the next one serves it.
+  const fake = fakeToolCall(text, toolCalls, opts.allowedTools);
+  if (fake) return { kind: 'unavailable', reason: `tool attempt: ${fake}` };
   const stopReason = toolCalls.length > 0 ? 'tool_use' : 'end_turn';
   const usage = opts.usage;
   const msgId = `msg_jev_${randomUUID()}`;
@@ -170,6 +197,7 @@ export class GeminiCliProvider implements Provider {
       usage: res.usage,
       model: effectiveModel,
       stream: (req.body as { stream?: unknown }).stream === true,
+      allowedTools: offeredToolNames(req.body),
     });
   }
 }

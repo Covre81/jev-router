@@ -33,13 +33,13 @@ describe('Gemini tier unit tests', () => {
     it('GEMINI_TIER=on gives correct defaults', () => {
       const c = loadConfig({ CHEAP_API_KEY: 'k', CLASSIFIER: 'heuristic', GEMINI_TIER: 'on', JEV_ROUTER_HOME: '/jev-home' });
       assert.ok(c.gemini);
-      assert.equal(c.gemini.model, 'gemini-3.8-flash-high');
+      assert.equal(c.gemini.model, 'gemini-4-hydrogen-low');
       assert.equal(c.gemini.timeoutMs, 300000);
       assert.equal(c.gemini.minTextOnly, 0.8);
       assert.equal(c.gemini.pressureMinTextOnly, 0.6);
       assert.equal(c.gemini.fromPrimary, true);
       assert.equal(c.gemini.maxConcurrency, 1);
-      assert.equal(c.gemini.maxPromptChars, 3200000);
+      assert.equal(c.gemini.maxPromptChars, 150_000);
       assert.equal(c.gemini.breakerFailures, 3);
       assert.equal(c.gemini.breakerCooldownMs, 300000);
       assert.equal(c.gemini.home, join('/jev-home', 'agy-home'));

@@ -1,5 +1,5 @@
 import type { Provider, ProviderRequest, ProviderResult } from '../provider.js';
-import { anthropicResponseFromCliText } from '../gemini/provider.js';
+import { anthropicResponseFromCliText, offeredToolNames } from '../gemini/provider.js';
 import { renderGeminiPrompt } from '../gemini/prompt.js';
 import { runCursorAgent, type CursorRunnerOptions, type SpawnCursor } from './agent-runner.js';
 
@@ -39,6 +39,6 @@ export class CursorCliProvider implements Provider {
     };
     const res = await runCursorAgent(prompt, runnerOpts, this.opts.spawnFn);
     if (!res.ok) return { kind: 'unavailable', reason: res.reason, ...(res.quota ? { quota: res.quota } : {}) };
-    return anthropicResponseFromCliText({ rawText: res.text, usage: res.usage, model: this.opts.model, stream: (req.body as { stream?: unknown }).stream === true });
+    return anthropicResponseFromCliText({ rawText: res.text, usage: res.usage, model: this.opts.model, stream: (req.body as { stream?: unknown }).stream === true, allowedTools: offeredToolNames(req.body) });
   }
 }

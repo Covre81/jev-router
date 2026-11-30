@@ -40,6 +40,7 @@ describe('bench harness through OpenAICompatibleProvider', () => {
 
   before(async () => {
     server = createServer(async (req, res) => {
+      if (req.method === 'GET') return void res.writeHead(404).end(); // the provider's /slots probe
       requests.push(await readJson(req));
       const next = script.shift() ?? { status: 500, body: 'script exhausted' };
       if ('status' in next) {
