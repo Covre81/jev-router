@@ -30,4 +30,6 @@ export type ProviderResult =
 export interface Provider {
   readonly name: string;
   send(req: ProviderRequest): Promise<ProviderResult>;
+  /** Is the server already working for someone else? Absent = unknown, treated as free. */
+  busy?(signal: AbortSignal): Promise<boolean>;
 }

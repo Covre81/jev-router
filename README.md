@@ -141,6 +141,25 @@ When on, JEV's score also picks the Claude model and effort for a session's main
 - If Anthropic refuses the profile, the client's own model is used until the next fresh session.
 - When off, Claude gets whatever model the client picked.
 
+### 9. Inkling-first (`ROUTER_MODE=inkling-first`, off by default)
+
+Requires `CHEAP_ROUTE` set. Only the main session changes; subagents (requests with an agent id) keep rules 1–8.
+
+| Turn | Route |
+|---|---|
+| Compaction, image/document, forced `tool_choice`, probe | Claude |
+| Estimate over `CHEAP_MAX_INPUT_TOKENS` | Claude |
+| JEV risk veto (`ROUTER_RISK_VETO=on`, default) or JEV failure with the veto on | Claude |
+| JEV `textOnly >= 0.95` and `agy` configured | `INKLING_FIRST_TEXT_MODEL` (default `gemini-4-hydrogen-high`) → local model → Claude |
+| Any other human turn | local model → Claude |
+| `tool_result` | whoever made the call, by id: `toolu_jevink_` local model, `toolu_jev_` `agy`, else Claude. If the owner fails, Claude reads the loop from the transcript |
+| Auxiliary (title, summary) | local model if it fits and the slot is idle, else Claude |
+
+- No stickiness: every turn is decided again. Above the input limit the turn goes to Claude anyway.
+- Cursor, Neon and Carbon are out of the automatic path, the 429 cascade included.
+- A fallback to Claude carries `reason=escalated:inkling-failed` (or `escalated:text-failed`) in `x-jev-route`, and the failed hop is in telemetry `hops`.
+- Rollback: `ROUTER_MODE=legacy` and `jev-router reload`.
+
 ### Consequences
 
 - **Prompts leave the machine.** The subscription tiers send the conversation, including the code the agent reads, to Google (`agy`) or Cursor. Check their data policies before pointing a client repository at the router. The local Ollama hop keeps everything on your own server.
@@ -250,7 +269,7 @@ CHEAP_MAX_INPUT_TOKENS=90000    # skip the hop above this estimate
 - **On the way back:**
   - text streams live;
   - tool calls are buffered, validated, and emitted as complete `tool_use` blocks;
-  - tool call ids are sanitized to `^[a-zA-Z0-9_-]+$`.
+  - tool call ids are sanitized to `^[a-zA-Z0-9_-]+$` and prefixed `toolu_jevink_`, so the router knows whose tool loop a `tool_result` belongs to.
 
 ## Repository structure
 
