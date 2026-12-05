@@ -106,6 +106,29 @@ export function reactionOf(body: MessagesBody): { toolErrors: number; interrupte
   return { toolErrors, interrupted };
 }
 
+/** tool_use id prefix of calls the local model made (openai/translate-response). */
+export const INKLING_TOOL_ID_PREFIX = 'toolu_jevink_';
+/** tool_use id prefix of calls parsed from agy/Cursor `<jev_tool_use>` blocks (gemini/provider). */
+const CLI_TOOL_ID_PREFIX = 'toolu_jev_';
+
+/**
+ * Who made the tool calls the latest tool_result answers, read from their ids; undefined when the
+ * latest message is not a tool_result. Any other id (Anthropic's `toolu_…`) is Claude's.
+ */
+export function toolLoopOwner(body: MessagesBody): 'inkling' | 'agy' | 'claude' | undefined {
+  const all = turns(body);
+  const last = all.at(-1);
+  if (!last || last.role !== 'user' || !hasToolResult(last)) return undefined;
+  const prev = all.at(-2);
+  const ids =
+    prev?.role === 'assistant' && Array.isArray(prev.content)
+      ? prev.content.filter((b) => b.type === 'tool_use').map((b) => String(b['id'] ?? ''))
+      : [];
+  if (ids.some((id) => id.startsWith(INKLING_TOOL_ID_PREFIX))) return 'inkling';
+  if (ids.some((id) => id.startsWith(CLI_TOOL_ID_PREFIX))) return 'agy';
+  return 'claude';
+}
+
 export function isFreshConversation(body: MessagesBody): boolean {
   return turns(body).length === 1;
 }

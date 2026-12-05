@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { sseEvent } from './sse.js';
+import { INKLING_TOOL_ID_PREFIX } from '../../routing/messages-body.js';
 
 /**
  * OpenAI Chat Completions → Anthropic Messages, for both the JSON body and the
@@ -62,7 +63,7 @@ function stopReason(finish: string | null | undefined, hasToolCalls: boolean): S
 /** Anthropic validates tool_use ids against ^[a-zA-Z0-9_-]+$ when the history is replayed. */
 function toolUseId(id: string | null | undefined): string {
   const clean = (id ?? '').replace(/[^a-zA-Z0-9_-]/g, '_');
-  return clean || `toolu_${randomUUID().replaceAll('-', '')}`;
+  return `${INKLING_TOOL_ID_PREFIX}${clean || randomUUID().replaceAll('-', '')}`;
 }
 
 function parseArguments(raw: string | null | undefined, name: string): unknown {

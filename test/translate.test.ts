@@ -170,7 +170,7 @@ describe('toAnthropicMessage', () => {
     assert.equal(msg['stop_reason'], 'tool_use');
     assert.deepEqual(msg['content'], [
       { type: 'text', text: 'On it.' },
-      { type: 'tool_use', id: 'call_1', name: 'Read', input: { path: 'b.ts' } },
+      { type: 'tool_use', id: 'toolu_jevink_call_1', name: 'Read', input: { path: 'b.ts' } },
     ]);
     assert.deepEqual(msg['usage'], { input_tokens: 10, output_tokens: 5 });
   });
@@ -222,7 +222,7 @@ describe('toAnthropicStream', () => {
         'message_stop',
       ],
     );
-    assert.deepEqual(ev[5]?.content_block, { type: 'tool_use', id: 'call_1', name: 'Read', input: {} });
+    assert.deepEqual(ev[5]?.content_block, { type: 'tool_use', id: 'toolu_jevink_call_1', name: 'Read', input: {} });
     assert.equal(ev[6]?.delta.partial_json, '{"path":"a"}');
     assert.equal(ev[8]?.delta.stop_reason, 'tool_use');
     assert.deepEqual(ev[8]?.usage, { input_tokens: 7, output_tokens: 3 });
