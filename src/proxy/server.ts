@@ -134,6 +134,7 @@ export function failureCode(reason: string): string {
   if (low.startsWith('bad response')) return 'bad response';
   if (low === 'aborted') return 'aborted';
   if (low.startsWith('skip-context')) return 'skip-context';
+  if (low.startsWith('skipped')) return 'skipped';
   return 'other';
 }
 
@@ -493,8 +494,8 @@ export function buildServer({
       | { kind: 'skipped'; reason: 'skipped:gemini-busy' | 'skipped:gemini-unhealthy' }
       | { kind: 'failed'; reason: 'failover:gemini-unavailable' };
 
-    const tryFlash = async (r: ProviderRequest): Promise<FlashResult> => {
-      const flashModel = config.gemini?.model ?? 'gemini-4-hydrogen-low';
+    const tryFlash = async (r: ProviderRequest, textModel?: string): Promise<FlashResult> => {
+      const flashModel = textModel ?? config.gemini?.model ?? 'gemini-4-hydrogen-low';
       if (!quotaState.isAvailable(flashModel)) {
         return { kind: 'quota', resetAt: 0 };
       }
@@ -513,7 +514,7 @@ export function buildServer({
       try {
         let res: ProviderResult;
         try {
-          res = await provider.send(r);
+          res = await provider.send(textModel ? { ...r, modelOverride: textModel } : r);
         } catch (err) {
           const rawReason = err instanceof Error ? err.message : String(err);
           logHopFailure('flash', rawReason, performance.now() - hopStart);
@@ -842,6 +843,29 @@ export function buildServer({
       return relayClaude(base, routeDec);
     };
 
+    // ROUTER_MODE=inkling-first: agy (text-only turns) and the local model, then Claude. Cursor, Neon and
+    // Carbon stay out of the automatic path; every failed hop is in `hops` and the reason in x-jev-route.
+    if (decision.reason.startsWith('inkling:') && decision.route !== 'primary') {
+      const toClaude = (reason: RouteReason) => relayClaude(base, { ...decision, route: 'primary', tier: 'primary', reason });
+      if (decision.route === 'free') {
+        const textModel = config.router.inklingTextModel;
+        const agy = await tryFlash(activeBase, textModel);
+        if (agy.kind === 'response') return safeRelay(agy.result, decision, exchange('free', textModel));
+        // agy's own tool loop: the local model never saw its calls, Claude reads them in the transcript.
+        if (decision.reason === 'inkling:loop') return toClaude('escalated:text-failed');
+      }
+      const hopsBefore = hops.length;
+      // Title/summary calls do not queue behind another client's prefill on the single slot.
+      const slotBusy = decision.reason === 'inkling:auxiliary' && (await providers.cheap?.busy?.(base.signal));
+      const local = slotBusy ? ({ kind: 'failed' } as const) : await tryCheap(activeBase);
+      if (local.kind === 'response') {
+        const reason: RouteReason = decision.route === 'free' ? 'escalated:text-failed' : decision.reason;
+        return safeRelay(local.result, { ...decision, route: 'cheap', reason }, exchange('cheap', config.cheap?.model));
+      }
+      if (hops.length === hopsBefore) logHopFailure('cheap', slotBusy ? 'skipped: slot busy' : 'skipped: breaker open or busy', 0);
+      return toClaude('escalated:inkling-failed');
+    }
+
     // Execution chain based on routed decision
     if (decision.route === 'cursor') {
       const cursorRes = hasImageDocumentOrToolChoice(base.body!) ? ({ kind: 'skipped' as const }) : await tryCursor(activeBase);
@@ -1072,8 +1096,10 @@ export function buildServer({
       return safeRelay(original, decision, exchange('primary'));
     }
 
+    // inkling-first keeps Cursor out of the automatic path, the 429 cascade included.
+    const cursorAllowed = config.router.mode !== 'inkling-first' || context.agentId !== undefined;
     if (!skipCli) {
-      const cursorRes = await tryCursor(activeBase);
+      const cursorRes = cursorAllowed ? await tryCursor(activeBase) : ({ kind: 'skipped' } as const);
       if (cursorRes.kind === 'response') {
         router.markFallbackLoop(decision, 'cursor');
         upstreamFailureState = primaryFailure;

@@ -24,6 +24,7 @@ import {
   lastHumanText,
   latestHumanText,
   hasImageDocumentOrToolChoice,
+  toolLoopOwner,
   type MessagesBody,
 } from './messages-body.js';
 import type { QuotaLevel, QuotaSnapshot } from '../quota.js';
@@ -66,7 +67,16 @@ export type RouteReason =
   | 'hop-timeout:argon'
   | 'hop-timeout:cursor'
   | 'hop-timeout:claude'
-  | `quota-substitute:${string}`;
+  | `quota-substitute:${string}`
+  /** ROUTER_MODE=inkling-first decisions and their fallbacks. */
+  | 'inkling:turn'
+  | 'inkling:text'
+  | 'inkling:loop'
+  | 'inkling:auxiliary'
+  | 'inkling:risk-veto'
+  | 'inkling:ineligible-input'
+  | 'escalated:text-failed'
+  | 'escalated:inkling-failed';
 
 export interface RouteDecision {
   readonly route: Route;
@@ -129,7 +139,19 @@ export interface RouterOptions {
   readonly cursorCodingMaxTextOnly?: number;
   readonly cursorCodingMinMass?: number;
   readonly cursorEnabled?: boolean;
+  /** ROUTER_MODE=inkling-first; absent = legacy routing for every session. */
+  readonly inklingFirst?: InklingFirstOptions;
 }
+
+export interface InklingFirstOptions {
+  /** Estimated tokens over this cannot reach the local model (its context minus a margin). */
+  readonly maxInputTokens: number;
+  /** ROUTER_RISK_VETO: a security/destructive turn goes to Claude. */
+  readonly riskVeto: boolean;
+}
+
+/** JEV P(text answer suffices) from which an inkling-first human turn tries agy before the local model. */
+export const INKLING_FIRST_MIN_TEXT_ONLY = 0.95;
 
 export class Router {
   private readonly lastRouteWasGemini = new Set<string>();
@@ -293,7 +315,73 @@ export class Router {
     }
   }
 
+  /**
+   * ROUTER_MODE=inkling-first for the main session. Each turn is decided on its own (no stickiness below
+   * the context limit): local model first, Claude when it cannot take the turn. undefined = legacy rules
+   * (compaction, which fits neither the local model nor agy).
+   */
+  private async decideInklingFirst(ctx: RequestContext, opts: InklingFirstOptions): Promise<RouteDecision | undefined> {
+    if (ctx.requestClass === 'compaction') return undefined;
+    const key = ctx.sessionId ? `${ctx.sessionId}:main` : `fp:${conversationFingerprint(ctx.body)}`;
+    const fits = estimateInputTokens(ctx.rawByteLength) <= opts.maxInputTokens;
+    const dec = (route: 'cheap' | 'free' | 'primary', reason: RouteReason, extra: Partial<RouteDecision> = {}): RouteDecision => ({
+      ...extra,
+      route,
+      ...(route === 'primary' ? { tier: 'primary' as const } : route === 'free' ? { tier: 'gemini' as const } : {}),
+      reason,
+      conversationKey: key,
+    });
+
+    // Title/summary calls: the server also skips the local model when its slot is busy.
+    if (ctx.requestClass === 'auxiliary') return fits ? dec('cheap', 'inkling:auxiliary') : undefined;
+    if (typeof ctx.body.max_tokens === 'number' && ctx.body.max_tokens <= 1) return dec('primary', 'classified');
+    // Images and forced tools: the local model cannot take them (not translatable) and agy neither.
+    if (hasImageDocumentOrToolChoice(ctx.body)) return dec('primary', 'inkling:ineligible-input');
+
+    if (latestHumanText(ctx.body) === undefined) {
+      // A tool_result goes back to the model that made the call; Claude when that one cannot take it.
+      const owner = toolLoopOwner(ctx.body);
+      if (owner === 'inkling') return fits ? dec('cheap', 'inkling:loop') : dec('primary', 'escalated:context');
+      if (owner === 'agy' && this.options.geminiPolicy?.enabled) return dec('free', 'inkling:loop');
+      return dec('primary', 'sticky');
+    }
+
+    // Above the local context the session stays on Claude, whose cache holds the whole prompt.
+    if (!fits) return dec('primary', 'escalated:context');
+
+    const started = performance.now();
+    let distribution: Classification;
+    try {
+      distribution = await this.classifier.classify(
+        {
+          text: latestHumanText(ctx.body)!.slice(0, this.options.classifierMaxChars),
+          turnCount: ctx.body.messages.length,
+          toolCount: Array.isArray(ctx.body['tools']) ? ctx.body['tools'].length : 0,
+          estimatedInputTokens: estimateInputTokens(ctx.rawByteLength),
+        },
+        AbortSignal.timeout(this.options.classifierTimeoutMs),
+      );
+    } catch (err) {
+      const classifierError = err instanceof Error ? err.message : String(err);
+      // Without a score the risk veto cannot run: fail closed while it is on.
+      return opts.riskVeto
+        ? dec('primary', 'passthrough:classifier-failed', { classifierError })
+        : dec('cheap', 'inkling:turn', { classifierError });
+    }
+    const extra = { distribution, classifierMs: Math.round(performance.now() - started) };
+    if (opts.riskVeto && hardRiskVeto(distribution)) return dec('primary', 'inkling:risk-veto', extra);
+    if (this.options.geminiPolicy?.enabled && (distribution.textOnly ?? 0) >= INKLING_FIRST_MIN_TEXT_ONLY) {
+      return dec('free', 'inkling:text', extra);
+    }
+    return dec('cheap', 'inkling:turn', extra);
+  }
+
   private async decideTier(ctx: RequestContext): Promise<RouteDecision> {
+    // Subagents (agentId set) keep the legacy rules.
+    if (this.options.inklingFirst && ctx.agentId === undefined) {
+      const dec = await this.decideInklingFirst(ctx, this.options.inklingFirst);
+      if (dec) return dec;
+    }
     if (ctx.requestClass && this.options.primaryClasses.has(ctx.requestClass)) {
       return { route: 'primary', reason: 'passthrough:request-class', conversationKey: undefined };
     }

@@ -51,7 +51,7 @@ export class OpenAICompatibleProvider implements Provider {
    * llama-server's `/slots`: is any slot already processing? Any other server, an error or a slow answer
    * reads as "not busy", so a timeout then counts against the server.
    */
-  private async slotBusy(signal: AbortSignal): Promise<boolean> {
+  async busy(signal: AbortSignal): Promise<boolean> {
     try {
       const res = await request(`${this.options.baseUrl.replace(/\/v1\/?$/, '')}/slots`, {
         headers: { authorization: `Bearer ${this.options.apiKey}` },
@@ -92,7 +92,7 @@ export class OpenAICompatibleProvider implements Provider {
       : total; // a non-streamed answer only arrives after the whole generation: only the total applies
     const idle = this.options.idleTimeoutMs ?? total;
     // Asked before our request lands, so a busy slot is someone else's work, not our own prefill.
-    const busy = chat.stream && (await this.slotBusy(req.signal)) ? SLOT_BUSY_SUFFIX : '';
+    const busy = chat.stream && (await this.busy(req.signal)) ? SLOT_BUSY_SUFFIX : '';
     const deadline = new AbortController();
     let timedOut: string | undefined;
     let timer: NodeJS.Timeout | undefined;

@@ -61,6 +61,11 @@ const Env = z
     ROUTER_MIN_STANDARD_PROBABILITY: z.coerce.number().min(0).max(1).default(0.75),
     ROUTER_PRIMARY_CLASSES: csv.default(new Set(['auxiliary', 'compaction'])),
     FAILOVER_ON_PRIMARY_RATE_LIMIT: bool.default(true),
+    // inkling-first: main-session turns that fit go to the local model first (routing redesign, phase 4).
+    ROUTER_MODE: z.enum(['legacy', 'inkling-first']).default('legacy'),
+    ROUTER_RISK_VETO: z.enum(['on', 'off']).default('on'),
+    // inkling-first: agy model for turns JEV scores as text-only (textOnly >= 0.95).
+    INKLING_FIRST_TEXT_MODEL: z.string().default('gemini-4-hydrogen-high'),
 
     // Quota routing: from QUOTA_PRESSURE of the binding Claude window the cheap bars drop;
     // from QUOTA_CRITICAL a new human turn may leave a Claude-pinned session.
@@ -148,6 +153,9 @@ const Env = z
         message: 'required when UPSTREAM_AUTH_MODE=inject and HOST is not loopback',
       });
     }
+    if (env.ROUTER_MODE === 'inkling-first' && env.CHEAP_ROUTE === 'off') {
+      ctx.addIssue({ code: 'custom', path: ['ROUTER_MODE'], message: 'inkling-first needs the local model: set CHEAP_ROUTE and CHEAP_*' });
+    }
     if (env.CHEAP_ROUTE === 'fallback' || env.CHEAP_ROUTE === 'first') {
       if (!env.CHEAP_BASE_URL) ctx.addIssue({ code: 'custom', path: ['CHEAP_BASE_URL'], message: 'required when CHEAP_ROUTE is fallback or first' });
       if (!env.CHEAP_API_KEY) ctx.addIssue({ code: 'custom', path: ['CHEAP_API_KEY'], message: 'required when CHEAP_ROUTE is fallback or first' });
@@ -233,6 +241,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       primaryClasses: e.ROUTER_PRIMARY_CLASSES,
       failoverOnPrimaryRateLimit: e.FAILOVER_ON_PRIMARY_RATE_LIMIT,
       sessionTtlMs: e.SESSION_TTL_MS,
+      mode: e.ROUTER_MODE,
+      riskVeto: e.ROUTER_RISK_VETO === 'on',
+      inklingTextModel: e.INKLING_FIRST_TEXT_MODEL,
     },
     gemini:
       e.GEMINI_TIER === 'off'
