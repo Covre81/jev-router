@@ -943,6 +943,7 @@ export function buildServer({
 
       const flashModel = config.gemini?.model ?? 'gemini-4-hydrogen-low';
       if (flashRes.kind === 'quota') {
+        router.clearCheapHold(decision);
         // Flash exhausted substitution ladder
         if (config.argon.enabled) {
           for (const prof of ['low', 'medium', 'high'] as const) {

@@ -395,7 +395,7 @@ describe('cheap-first ladders and Cursor after a Gemini miss', () => {
   const MID_DIST = { simple: 0.3, standard: 0.4, structural: 0.3, risk: 0.05, textOnly: 0.9 };
   const failing = (reason = 'HTTP 500'): ProviderResult => ({ kind: 'unavailable', reason });
 
-  async function ladderServer(opts: { dist: any; cursorMidBand?: boolean; cheap: () => ProviderResult; gemini: () => ProviderResult; cursor: () => ProviderResult }) {
+  async function ladderServer(opts: { dist: any; cursorMidBand?: boolean; cheapRoute?: 'first' | 'fallback'; cheap: () => ProviderResult; gemini: () => ProviderResult; cursor: () => ProviderResult }) {
     const order: string[] = [];
     const traced = (name: string, fn: () => ProviderResult) => stub(name, () => { order.push(name); return fn(); });
     const cheap = traced('cheap', opts.cheap);
@@ -404,7 +404,7 @@ describe('cheap-first ladders and Cursor after a Gemini miss', () => {
     const primary = traced('primary', () => jsonResponse('claude ok'));
     const config = loadConfig({
       CLASSIFIER: 'heuristic', LOG_LEVEL: 'fatal', CURSOR_TIER: 'on', GEMINI_TIER: 'on', ARGON_TIER: 'on',
-      CHEAP_ROUTE: 'first', CHEAP_BASE_URL: 'http://127.0.0.1:1/v1', CHEAP_API_KEY: 'k', CHEAP_MODEL: 'local',
+      CHEAP_ROUTE: opts.cheapRoute ?? 'first', CHEAP_BASE_URL: 'http://127.0.0.1:1/v1', CHEAP_API_KEY: 'k', CHEAP_MODEL: 'local',
       ...(opts.cursorMidBand ? { CURSOR_MID_BAND: 'on' } : {}),
     });
     const classifier = { name: 'scripted', classify: async () => opts.dist };
@@ -472,6 +472,23 @@ describe('cheap-first ladders and Cursor after a Gemini miss', () => {
       await r.body.text();
       assert.deepEqual(s.order, ['cheap']);
       assert.deepEqual(s.calls, ['success']);
+    } finally {
+      await s.proxy.close();
+    }
+  });
+
+  it('free: flash quota drops the cheap hold before substituting', async () => {
+    // fallback position: cheap is not tried before Flash, so only the quota branch can clear the hold.
+    const s = await ladderServer({
+      dist: FREE_DIST, cheapRoute: 'fallback', cheap: () => failing(),
+      gemini: () => failing('quota'), cursor: () => failing(),
+    });
+    try {
+      const r = await turn(s.url, 'ladder-free-quota');
+      assert.equal(r.statusCode, 200);
+      await r.body.text();
+      assert.ok(s.order[0] === 'gemini');
+      assert.deepEqual(s.calls, ['clear']);
     } finally {
       await s.proxy.close();
     }
