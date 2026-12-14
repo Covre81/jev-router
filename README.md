@@ -15,12 +15,12 @@ the Claude quota. Each turn goes to the cheapest tier that can carry it:
 ```
                                           ┌─ simple ──────────▶ Flash   (agy)          ─┐
                                           │                                             │ on failure:
-Claude Code ──▶ jev-router :8787 ──▶ JEV ─┼─ medium ──────────▶ Argon   (agy)          ─┤ next tier up,
+Claude Code ──▶ jev-router :8787 ──▶ JEV ─┼─ medium ──────────▶ Cursor  (trial) / Argon ─┤ next tier up,
                                           │    └─ coding ─────▶ Cursor  (cursor-agent) ─┤ Claude last
                                           │                                             │
                                           └─ risky / structural ▶ Claude (/v1/messages, byte for byte)
 
-optional: local Ollama (OpenAI-compatible) before Flash or right before Claude (CHEAP_ROUTE)
+optional: local Ollama (CHEAP_ROUTE=first before Flash; Cursor hops also try cheap first when configured)
 ```
 
 The subscription tiers are CLI child processes, not APIs. Neither needs an API
@@ -55,22 +55,25 @@ A new human turn goes to JEV (`/v1/systemone`). One call returns:
 | Argon on (`ARGON_TIER=on`, the default) | Argon, or Cursor for a coding turn |
 | Argon off | Claude |
 
-- **Argon or Cursor.** An Argon-scored turn goes to Cursor when all of these hold:
-  - it is a coding turn: `textOnly < CURSOR_CODING_MAX_TEXT_ONLY` (0.75) and `standard + structural ≥ CURSOR_CODING_MIN_MASS` (0.5);
-  - `CURSOR_TIER=on` and `CURSOR_CODING=on`;
-  - the turn carries no image, document or forced `tool_choice`.
+- **Argon or Cursor.** An Argon-scored turn goes to Cursor when it has no image, document or forced `tool_choice`, and either:
+  - **Cursor mid-band (trial):** `CURSOR_TIER=on` and `CURSOR_MID_BAND=on` (`cursor:mid-band`). JEV still scores the turn as Argon; the router remaps it. Schema default for the flag is `off`.
+  - **Coding turn:** `textOnly < CURSOR_CODING_MAX_TEXT_ONLY` (0.75) and `standard + structural ≥ CURSOR_CODING_MIN_MASS` (0.5), with `CURSOR_TIER=on` and `CURSOR_CODING=on` (`cursor:coding`).
 - **Argon profile.** `low`, `medium` or `high`:
   - `high`: `structural ≥ 0.45` or `requires_inspection ≥ 0.5`;
   - `medium`: `structural ≥ 0.3` or `standard ≥ 0.5`;
   - `low`: everything else.
 - **Inspection veto.** `requires_inspection` keeps a turn off Flash, but not off Argon. It flags a verdict on the project's state that needs the repository investigated first ("is everything ok here?").
 - **Inputs Flash can't take.** A Flash-scored turn with an image, a document or a forced `tool_choice` goes to Claude for that one turn (`gemini:ineligible-input`). The session stays on Flash for the next turn.
-- **Middle band.** With Argon on, `ROUTER_MIN_STANDARD_PROBABILITY` is not used: Argon owns the middle band. With Argon off, `P(simple) + P(standard) ≥ 0.75` also goes to Flash.
+- **Middle band.** With Argon on, `ROUTER_MIN_STANDARD_PROBABILITY` is not used: JEV scores those turns as Argon. With `CURSOR_MID_BAND=on` they go to Cursor first; otherwise Argon serves them (or Cursor for a coding turn). With Argon off, `P(simple) + P(standard) ≥ 0.75` also goes to Flash.
 
 ### 3. Stickiness: a session only moves up
 
 - **Tier rank:** Flash (0), Argon and Cursor (1), Claude (2).
-- **A new human turn is re-classified and may escalate** (`escalated`). It never drops below the session's current tier.
+- **A new human turn is re-classified and may escalate** (`escalated`). Below Claude, a session may move among Flash / Cursor / Argon (`CHEAP_MIN_STICKY_SECTIONS` is always loaded, default 5; `CURSOR_MID_BAND=on` also allows it). **Claude never demotes.**
+- **Cheap sticky (trial).** After a successful cheap hop, while the session is on the free tier, further human turns are scored as free (`cheap:sticky`) so `CHEAP_ROUTE=first` keeps serving them on the local model. Leave only when:
+  - a **hard risk veto** fires (always, even inside the window);
+  - the cheap hop **misses** (the proxy clears the hold);
+  - or, after **≥ `CHEAP_MIN_STICKY_SECTIONS` (default 5)** successful cheap sections, JEV `requires_inspection` or `structural` is **≥ `CHEAP_ESCALATE_MIN_CONFIDENCE` (default 0.95)** (`cheap:escalate-confidence`). At 0 successes the hold is off and normal scoring applies.
 - **Once on Claude, a session stays there:** going back down throws away the Anthropic prompt cache.
 - **Exceptions to "stays on Claude":**
   - With Gemini on and `GEMINI_TIER_FROM_PRIMARY=true` (the default), a human turn of a Claude session is still scored. If JEV puts it on Flash with `textOnly ≥ GEMINI_TIER_MIN_TEXT_ONLY` (0.8), Flash answers it (`gemini:text-only`). This costs one extra JEV call per human turn of a Claude session.
@@ -84,10 +87,15 @@ Each tier is one child-process hop behind its own circuit breaker. A breaker ope
 
 | Served by | On failure |
 |---|---|
-| Flash | → Argon (JEV's profile, then each higher profile) → [local Ollama, if `CHEAP_ROUTE=fallback`] → Claude |
+| Flash | → Cursor (non-quota miss; skip image/document/`tool_choice`; skip in `inkling-first` unless the request has an agent id) → Argon (JEV's profile, then each higher profile) → [local Ollama, if `CHEAP_ROUTE=fallback`] → Claude |
 | Argon | → the next higher profile → Claude |
 | Cursor | → Argon (JEV's profile, then each higher profile) → Claude |
 | Claude | → the 429/529 cascade below |
+
+- **Cheap-first ladders (trial).** Eligible hops are **cheap → Gemini (Flash) → Cursor → Argon → Claude**.
+  - `CHEAP_ROUTE=first` on a Flash-scored turn: cheap, then Flash, then the Flash-miss chain above.
+  - A Cursor-scored turn with cheap configured: cheap first **regardless of `CHEAP_ROUTE` position**, then Cursor, then Argon, then Claude. A cheap hit is `cheap:local-first` and counts toward the sticky window; a miss clears the hold.
+  - `CHEAP_ROUTE=fallback` still runs once after Flash and Argon on the free path, right before Claude.
 
 - **Argon is skipped when Flash failed on a timeout or a network error.** Both run through the same `agy`, and Argon never rescued such a turn; it only added its own 180 s limit.
 - **When the turn reaches Claude after a failure,** the Claude profile is bumped one step (see "Claude profiles").
@@ -227,15 +235,15 @@ The runner starts the bundled Node directly:
 | `CURSOR_TIER_MAX_PROMPT_CHARS` | `200000` | Over-budget turns skip Cursor without spawning it |
 | `CURSOR_CODING` | `on` | Send coding turns to Cursor (otherwise Cursor is cascade-only) |
 | `CURSOR_CODING_MAX_TEXT_ONLY` / `_MIN_MASS` | `0.75` / `0.5` | Coding-turn test |
-| `CURSOR_MID_BAND` | `off` | Trial: also send mid-band (medium JEV) turns to Cursor |
+| `CURSOR_MID_BAND` | `off` | Trial: Argon-scored (medium JEV) turns go to Cursor first (`cursor:mid-band`). Needs `CURSOR_TIER=on`. Rollback: `off` + `jev-router reload` |
 
 ### Local model (`CHEAP_ROUTE`)
 
-This is an optional hop to any OpenAI-compatible `/chat/completions` endpoint. It is meant for a model on your own GPU server, and it is off by default (`CHEAP_ROUTE=off`). It only ever sees turns the router already sent to Flash, so turns with images, documents, a forced `tool_choice` or a risk veto never reach it.
+This is an optional hop to any OpenAI-compatible `/chat/completions` endpoint. It is meant for a model on your own GPU server, and it is off by default (`CHEAP_ROUTE=off`). With `first`, it runs before Flash on free-route turns. With a Cursor decision, it also runs first whenever the hop is configured. Images, documents, a forced `tool_choice` or a risk veto still skip or fail the hop and move on.
 
 | Mode | Position |
 |---|---|
-| `first` | Before Flash. On failure: Flash → Argon → Claude |
+| `first` | Before Flash. On failure: Flash → Cursor (eligible) → Argon → Claude |
 | `fallback` | Once, after Flash and Argon both failed, right before Claude |
 
 ```bash
@@ -247,16 +255,18 @@ CHEAP_TIMEOUT_MS=600000         # whole attempt
 CHEAP_FIRST_BYTE_MAX_MS=300000  # cap on the prefill-scaled wait for the first data event
 CHEAP_IDLE_TIMEOUT_MS=60000     # gap between data events
 CHEAP_MAX_INPUT_TOKENS=90000    # skip the hop above this estimate
-CHEAP_MIN_STICKY_SECTIONS=5     # trial: stay on cheap for this many sections
-CHEAP_ESCALATE_MIN_CONFIDENCE=0.95  # trial: escalate cheap only at this confidence
+CHEAP_MIN_STICKY_SECTIONS=5     # trial: stay on cheap for this many successful sections
+CHEAP_ESCALATE_MIN_CONFIDENCE=0.95  # after the window: leave if inspection or structural ≥ this
 ```
+
+These two knobs load even when `CHEAP_ROUTE=off` (`config.cheapSticky`). The hold only starts after a cheap **hit**.
 
 - **Breaker.** The hop sits behind a breaker (3 failures, 5 minutes). Each failed attempt can wait up to `CHEAP_FIRST_BYTE_MAX_MS` (300 s) for the first byte, so a dead server costs up to three of those before it opens. An input the model cannot take (image, prompt over `CHEAP_MAX_INPUT_TOKENS`, an over-context 400), or a client abort, does not count as a failure. Neither does a first-byte timeout while llama-server's `/slots` showed the slot already busy with another client (the router asks before each streamed request), but three of those in a row open the breaker, because a slot that never frees is a stuck server. Idle and total timeouts always count. Any server without a working `/slots` reads as idle, so its first-byte timeouts count.
 - **Before turning it on:**
   - Check that the model calls tools: Claude Code always offers them.
   - Give the server enough context (`-c` on llama-server) for Claude Code's system prompt and tool schemas, and set `CHEAP_MAX_INPUT_TOKENS` below it.
   - Measure the cold prefill. On a Tesla P40 an 80k-token prompt took up to ~330 s to start answering; the first-byte wait assumes 240 tokens/s.
-- **Telemetry.** Served turns show `route: cheap` (`cheap:local-first` / `cheap:local-fallback`). Failures appear as `upstream_failure = 'cheap:<code>'`.
+- **Telemetry.** Served turns show `route: cheap` (`cheap:local-first` / `cheap:local-fallback`). A held session is `cheap:sticky`. Leaving by the confidence bar is `cheap:escalate-confidence`. Failures appear as `upstream_failure = 'cheap:<code>'`.
 
 **Translation for this hop: shallow, but never lossy.** Anthropic Messages are mapped 1:1 to Chat Completions:
 
@@ -273,6 +283,26 @@ CHEAP_ESCALATE_MIN_CONFIDENCE=0.95  # trial: escalate cheap only at this confide
   - text streams live;
   - tool calls are buffered, validated, and emitted as complete `tool_use` blocks;
   - tool call ids are sanitized to `^[a-zA-Z0-9_-]+$` and prefixed `toolu_jevink_`, so the router knows whose tool loop a `tool_result` belongs to.
+
+### Trial checklist (Cursor mid-band + cheap sticky)
+
+Two-day trial. Put the **same env on every machine that runs the router** (Vaio and PC). Split knobs produce split routing for the same Claude Code sessions.
+
+| Knob | Trial value | Schema default |
+|---|---|---|
+| `CURSOR_TIER` | `on` | `off` |
+| `CURSOR_MID_BAND` | `on` | `off` |
+| `CHEAP_ROUTE` | `first` | `off` |
+| `CHEAP_MIN_STICKY_SECTIONS` | `5` | `5` |
+| `CHEAP_ESCALATE_MIN_CONFIDENCE` | `0.95` | `0.95` |
+
+Operator:
+
+1. Copy those five lines into each host's `.env` (plus `CHEAP_BASE_URL` / `CHEAP_API_KEY` / `CHEAP_MODEL` when the cheap hop is on).
+2. `jev-router reload`. `/healthz` should show a non-null `cursor` object, and a non-null `cheap` object when `CHEAP_ROUTE` is `first` or `fallback`.
+3. Watch `x-jev-route` / `route decision`: medium JEV → `cursor:mid-band` (or cheap first); after a cheap hit, later free-tier turns → `cheap:sticky` until five successes and `requires_inspection` or `structural` ≥ 0.95.
+4. A session that reached Claude stays on Claude (no demote).
+5. **Rollback mid-band:** `CURSOR_MID_BAND=off` and reload. Cheap sticky 5 / 0.95 stay unless you change those knobs; `CHEAP_ROUTE=off` turns the cheap hop off.
 
 ## Repository structure
 
