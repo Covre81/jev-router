@@ -77,6 +77,7 @@ describe('stickyTier', () => {
 
   it('stickyTier never demotes from primary; may demote among lower tiers when allowDemote', () => {
     assert.equal(stickyTier('primary', 'free'), 'primary');
+    assert.equal(stickyTier('primary', 'free', { allowDemoteBelowPrimary: true }), 'primary');
     assert.equal(stickyTier('cursor', 'free', { allowDemoteBelowPrimary: true }), 'free');
     assert.equal(stickyTier('free', 'cursor', { allowDemoteBelowPrimary: true }), 'cursor');
   });
@@ -92,6 +93,20 @@ const midDist = {
 describe('shouldLeaveCheap', () => {
   it('shouldLeaveCheap is false inside window except hard miss is not this helper', () => {
     assert.equal(shouldLeaveCheap({ sections: 3, minSections: 5, distribution: midDist, bar: 0.95 }), false);
+  });
+
+  it('shouldLeaveCheap true on hard risk even when sections < minSections', () => {
+    assert.equal(shouldLeaveCheap({
+      sections: 3,
+      minSections: 5,
+      distribution: {
+        simple: 0.1,
+        standard: 0.1,
+        structural: 0.2,
+        riskScores: { security_sensitive: 0.6, destructive_or_production: 0, requires_inspection: 0.1 },
+      },
+      bar: 0.95,
+    }), true);
   });
 
   it('shouldLeaveCheap true after window when inspection or structural >= bar', () => {
