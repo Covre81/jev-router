@@ -622,7 +622,8 @@ export class Router {
 
     const cheapStickyOn = this.options.cheapMinStickySections !== undefined;
     let leftCheapByConfidence = false;
-    if (cheapStickyOn && sticky === 'free' && scored !== 'primary') {
+    // Hold only after a successful cheap hop: at 0 sections normal scoring applies.
+    if (cheapStickyOn && sticky === 'free' && scored !== 'primary' && this.cheapSections(key) > 0) {
       const bar = this.options.cheapEscalateMinConfidence ?? 0.95;
       const leave = shouldLeaveCheap({
         sections: this.cheapSections(key),
@@ -651,7 +652,7 @@ export class Router {
         !hasImageDocumentOrToolChoice(ctx.body) &&
         preferCursorMidBand(scored, { midBand: this.options.cursorMidBand === true, cursorEnabled: true });
       if (midBandActive) {
-        return resolve('cursor', 'cursor:mid-band', extra);
+        return resolve('cursor', leftCheapByConfidence ? 'cheap:escalate-confidence' : 'cursor:mid-band', extra);
       }
       if (codingTurn && cursorActive) {
         return resolve('cursor', 'cursor:coding', extra);
