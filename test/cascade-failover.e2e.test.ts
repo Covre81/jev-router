@@ -389,3 +389,117 @@ describe('the proxy records the reaction to the previous turn on the next row', 
     }
   });
 });
+
+describe('cheap-first ladders and Cursor after a Gemini miss', () => {
+  const FREE_DIST = { simple: 0.95, standard: 0.03, structural: 0.02, risk: 0.05, textOnly: 0.95 };
+  const MID_DIST = { simple: 0.3, standard: 0.4, structural: 0.3, risk: 0.05, textOnly: 0.9 };
+  const failing = (reason = 'HTTP 500'): ProviderResult => ({ kind: 'unavailable', reason });
+
+  async function ladderServer(opts: { dist: any; cursorMidBand?: boolean; cheap: () => ProviderResult; gemini: () => ProviderResult; cursor: () => ProviderResult }) {
+    const order: string[] = [];
+    const traced = (name: string, fn: () => ProviderResult) => stub(name, () => { order.push(name); return fn(); });
+    const cheap = traced('cheap', opts.cheap);
+    const gemini = traced('gemini', opts.gemini);
+    const cursor = traced('cursor', opts.cursor);
+    const primary = traced('primary', () => jsonResponse('claude ok'));
+    const config = loadConfig({
+      CLASSIFIER: 'heuristic', LOG_LEVEL: 'fatal', CURSOR_TIER: 'on', GEMINI_TIER: 'on', ARGON_TIER: 'on',
+      CHEAP_ROUTE: 'first', CHEAP_BASE_URL: 'http://127.0.0.1:1/v1', CHEAP_API_KEY: 'k', CHEAP_MODEL: 'local',
+      ...(opts.cursorMidBand ? { CURSOR_MID_BAND: 'on' } : {}),
+    });
+    const classifier = { name: 'scripted', classify: async () => opts.dist };
+    const router = new Router(classifier as any, new TtlLruStore<any>(100, 60_000), {
+      policy: { minCheapProbability: 0.8, argonEnabled: true },
+      primaryClasses: new Set(['auxiliary']),
+      cheapContextTokens: 100_000,
+      classifierMaxChars: 4000,
+      classifierTimeoutMs: 1500,
+      cursorEnabled: true,
+      cursorMidBand: opts.cursorMidBand === true,
+      cheapMinStickySections: 5,
+    } as any);
+    const calls: string[] = [];
+    const recordCheapSuccess = router.recordCheapSuccess.bind(router);
+    const clearCheapHold = router.clearCheapHold.bind(router);
+    router.recordCheapSuccess = (d) => { calls.push('success'); recordCheapSuccess(d); };
+    router.clearCheapHold = (d) => { calls.push('clear'); clearCheapHold(d); };
+    const proxy: any = buildServer({
+      config, router,
+      providers: { primary, cursor, gemini, cheap } as any,
+      cursorBreaker: new CircuitBreaker(3, 300_000, 1),
+      geminiBreaker: new CircuitBreaker(3, 300_000, 1),
+      cheapBreaker: new CircuitBreaker(3, 300_000, 1),
+    } as any);
+    await proxy.listen({ port: 0, host: '127.0.0.1' });
+    return { proxy, url: `http://127.0.0.1:${(proxy.server.address() as AddressInfo).port}`, order, calls, router, gemini };
+  }
+
+  const turn = (url: string, session: string) =>
+    send(url, { model: 'claude', messages: [{ role: 'user', content: 'explain this' }] }, session);
+
+  it('free: cheap miss + flash miss -> Cursor answers before Argon is tried', async () => {
+    const s = await ladderServer({ dist: FREE_DIST, cheap: () => failing(), gemini: () => failing(), cursor: () => jsonResponse('cursor ok') });
+    try {
+      const r = await turn(s.url, 'ladder-free-cursor');
+      assert.equal(r.headers['x-jev-route'], 'cursor; reason=escalated:flash-failed');
+      assert.equal((await r.body.json() as any).content[0].text, 'cursor ok');
+      assert.deepEqual(s.order, ['cheap', 'gemini', 'cursor']);
+      assert.ok(s.calls.includes('clear'));
+      assert.ok(!s.calls.includes('success'));
+    } finally {
+      await s.proxy.close();
+    }
+  });
+
+  it('free: Cursor miss falls on to Argon (same agy provider, after Cursor)', async () => {
+    const s = await ladderServer({ dist: FREE_DIST, cheap: () => failing(), gemini: () => failing(), cursor: () => failing() });
+    try {
+      const r = await turn(s.url, 'ladder-free-argon');
+      assert.equal(r.statusCode, 200);
+      await r.body.text();
+      assert.deepEqual(s.order.slice(0, 3), ['cheap', 'gemini', 'cursor']);
+      assert.ok(s.order.indexOf('cursor') < s.order.lastIndexOf('gemini'), 'Argon (gemini provider) runs after Cursor');
+    } finally {
+      await s.proxy.close();
+    }
+  });
+
+  it('free: cheap success serves cheap-first and records the success', async () => {
+    const s = await ladderServer({ dist: FREE_DIST, cheap: () => jsonResponse('local ok'), gemini: () => failing(), cursor: () => failing() });
+    try {
+      const r = await turn(s.url, 'ladder-free-cheap');
+      assert.equal(r.headers['x-jev-route'], 'cheap; reason=cheap:local-first');
+      await r.body.text();
+      assert.deepEqual(s.order, ['cheap']);
+      assert.deepEqual(s.calls, ['success']);
+    } finally {
+      await s.proxy.close();
+    }
+  });
+
+  it('cursor mid-band: cheap goes first and a hit never reaches Cursor', async () => {
+    const s = await ladderServer({ dist: MID_DIST, cursorMidBand: true, cheap: () => jsonResponse('local ok'), gemini: () => failing(), cursor: () => jsonResponse('cursor ok') });
+    try {
+      const r = await turn(s.url, 'ladder-mid-cheap');
+      assert.equal(r.headers['x-jev-route'], 'cheap; reason=cheap:local-first');
+      await r.body.text();
+      assert.deepEqual(s.order, ['cheap']);
+      assert.deepEqual(s.calls, ['success']);
+    } finally {
+      await s.proxy.close();
+    }
+  });
+
+  it('cursor mid-band: cheap miss goes on to Cursor and drops the cheap hold', async () => {
+    const s = await ladderServer({ dist: MID_DIST, cursorMidBand: true, cheap: () => failing(), gemini: () => failing(), cursor: () => jsonResponse('cursor ok') });
+    try {
+      const r = await turn(s.url, 'ladder-mid-cursor');
+      assert.equal(r.headers['x-jev-route'], 'cursor; reason=cursor:mid-band');
+      await r.body.text();
+      assert.deepEqual(s.order, ['cheap', 'cursor']);
+      assert.deepEqual(s.calls, ['clear']);
+    } finally {
+      await s.proxy.close();
+    }
+  });
+});
