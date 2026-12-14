@@ -180,4 +180,9 @@ describe('Cursor mid-band and cheap sticky knobs', () => {
     assert.equal(c.cursor, undefined);
     assert.deepEqual(c.cheapSticky, { minSections: 5, escalateMinConfidence: 0.95 });
   });
+
+  it('defaults cursor.midBand to false when CURSOR_TIER is on and CURSOR_MID_BAND is unset or off', () => {
+    assert.equal(loadConfig({ ...base, CURSOR_TIER: 'on' }).cursor?.midBand, false);
+    assert.equal(loadConfig({ ...base, CURSOR_TIER: 'on', CURSOR_MID_BAND: 'off' }).cursor?.midBand, false);
+  });
 });
