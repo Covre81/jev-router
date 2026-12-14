@@ -133,9 +133,34 @@ const TIER_RANK: Readonly<Record<Tier, number>> = {
   primary: 2,
 };
 
-export function stickyTier(current: Tier, proposed: Tier): Tier {
+export function stickyTier(
+  current: Tier,
+  proposed: Tier,
+  opts?: { allowDemoteBelowPrimary?: boolean },
+): Tier {
   if (current === proposed) return current;
+  if (current === 'primary') return 'primary';
+  if (opts?.allowDemoteBelowPrimary) return proposed;
   return TIER_RANK[proposed] > TIER_RANK[current] ? proposed : current;
+}
+
+export function shouldLeaveCheap(args: {
+  sections: number;
+  minSections: number;
+  distribution: ComplexityDistribution & { riskScores?: RiskScoresSummary };
+  bar: number;
+}): boolean {
+  if (hardRiskVeto(args.distribution)) return true;
+  if (args.sections < args.minSections) return false;
+  const insp = args.distribution.riskScores?.requires_inspection ?? 0;
+  return insp >= args.bar || args.distribution.structural >= args.bar;
+}
+
+export function preferCursorMidBand(
+  scored: 'free' | 'argon' | 'primary',
+  opts: { midBand: boolean; cursorEnabled: boolean },
+): boolean {
+  return opts.midBand && opts.cursorEnabled && scored === 'argon';
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
