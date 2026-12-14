@@ -227,6 +227,7 @@ The runner starts the bundled Node directly:
 | `CURSOR_TIER_MAX_PROMPT_CHARS` | `200000` | Over-budget turns skip Cursor without spawning it |
 | `CURSOR_CODING` | `on` | Send coding turns to Cursor (otherwise Cursor is cascade-only) |
 | `CURSOR_CODING_MAX_TEXT_ONLY` / `_MIN_MASS` | `0.75` / `0.5` | Coding-turn test |
+| `CURSOR_MID_BAND` | `off` | Trial: also send mid-band (medium JEV) turns to Cursor |
 
 ### Local model (`CHEAP_ROUTE`)
 
@@ -246,6 +247,8 @@ CHEAP_TIMEOUT_MS=600000         # whole attempt
 CHEAP_FIRST_BYTE_MAX_MS=300000  # cap on the prefill-scaled wait for the first data event
 CHEAP_IDLE_TIMEOUT_MS=60000     # gap between data events
 CHEAP_MAX_INPUT_TOKENS=90000    # skip the hop above this estimate
+CHEAP_MIN_STICKY_SECTIONS=5     # trial: stay on cheap for this many sections
+CHEAP_ESCALATE_MIN_CONFIDENCE=0.95  # trial: escalate cheap only at this confidence
 ```
 
 - **Breaker.** The hop sits behind a breaker (3 failures, 5 minutes). Each failed attempt can wait up to `CHEAP_FIRST_BYTE_MAX_MS` (300 s) for the first byte, so a dead server costs up to three of those before it opens. An input the model cannot take (image, prompt over `CHEAP_MAX_INPUT_TOKENS`, an over-context 400), or a client abort, does not count as a failure. Neither does a first-byte timeout while llama-server's `/slots` showed the slot already busy with another client (the router asks before each streamed request), but three of those in a row open the breaker, because a slot that never frees is a stuck server. Idle and total timeouts always count. Any server without a working `/slots` reads as idle, so its first-byte timeouts count.

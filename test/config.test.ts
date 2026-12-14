@@ -158,3 +158,26 @@ describe('New defaults', () => {
     assert.equal(geminiOn.gemini?.model, 'gemini-4-hydrogen-low');
   });
 });
+
+describe('Cursor mid-band and cheap sticky knobs', () => {
+  it('loads CURSOR_MID_BAND and cheap sticky knobs', () => {
+    const c = loadConfig({
+      ...base,
+      CURSOR_TIER: 'on',
+      CURSOR_MID_BAND: 'on',
+      CHEAP_MIN_STICKY_SECTIONS: '5',
+      CHEAP_ESCALATE_MIN_CONFIDENCE: '0.95',
+    });
+    assert.equal(c.cursor?.midBand, true);
+    assert.equal(c.cheapSticky?.minSections, 5);
+    assert.equal(c.cheapSticky?.escalateMinConfidence, 0.95);
+    assert.equal(c.cheap, undefined);
+  });
+
+  it('loads cheapSticky defaults when CHEAP_ROUTE is off', () => {
+    const c = loadConfig(base);
+    assert.equal(c.cheap, undefined);
+    assert.equal(c.cursor, undefined);
+    assert.deepEqual(c.cheapSticky, { minSections: 5, escalateMinConfidence: 0.95 });
+  });
+});
