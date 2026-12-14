@@ -868,8 +868,8 @@ export function buildServer({
 
     // Execution chain based on routed decision
     if (decision.route === 'cursor') {
-      // Trial: cheap always goes first when configured, whatever its position.
-      if (providers.cheap && config.cheap) {
+      // Trial (CURSOR_MID_BAND=on): cheap always goes first when configured, whatever its position.
+      if (config.cursor?.midBand === true && providers.cheap && config.cheap) {
         const cheapAttempt = await tryCheap(activeBase);
         if (cheapAttempt.kind === 'response') {
           router.recordCheapSuccess(decision);
@@ -980,9 +980,9 @@ export function buildServer({
       const flashFailureReason = flashRes.reason;
       router.clearCheapHold(decision);
 
-      // Flash missed (not quota): Cursor is the next hop, before Argon. inkling-first keeps it out unless an agent asked.
+      // Trial (CURSOR_MID_BAND=on): Flash missed (not quota) -> Cursor before Argon. inkling-first keeps it out unless an agent asked.
       const cursorAllowed = config.router.mode !== 'inkling-first' || context.agentId !== undefined;
-      if (cursorAllowed && !hasImageDocumentOrToolChoice(base.body!)) {
+      if (config.cursor?.midBand === true && cursorAllowed && !hasImageDocumentOrToolChoice(base.body!)) {
         const cursorRes = await tryCursor(activeBase);
         if (cursorRes.kind === 'response') {
           router.markFallbackLoop(decision, 'cursor');

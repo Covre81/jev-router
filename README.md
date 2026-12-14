@@ -302,7 +302,7 @@ Operator:
 2. `jev-router reload`. `/healthz` should show a non-null `cursor` object, and a non-null `cheap` object when `CHEAP_ROUTE` is `first` or `fallback`.
 3. Watch `x-jev-route` / `route decision`: medium JEV → `cursor:mid-band` (or cheap first); after a cheap hit, later free-tier turns → `cheap:sticky` until five successes and `requires_inspection` or `structural` ≥ 0.95.
 4. A session that reached Claude stays on Claude (no demote).
-5. **Rollback mid-band:** `CURSOR_MID_BAND=off` and reload. Cheap sticky 5 / 0.95 stay unless you change those knobs; `CHEAP_ROUTE=off` turns the cheap hop off.
+5. **Rollback mid-band:** `CURSOR_MID_BAND=off` and reload. This switches off the trial hops: Cursor after a Flash miss on the free path (Flash miss goes to Argon again), and cheap-first on Cursor-routed turns. The cheap-first hop on the free path is governed by `CHEAP_ROUTE` as before. The sticky leave-gate still uses the `CHEAP_MIN_STICKY_SECTIONS` / `CHEAP_ESCALATE_MIN_CONFIDENCE` defaults (5 / 0.95) while cheap is on, unless you change those knobs. `CHEAP_ROUTE=off` turns the cheap hop off.
 
 ## Repository structure
 
