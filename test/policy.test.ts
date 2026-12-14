@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseJevRisk } from '../src/classifier/jev-classifier.js';
 import { toDistribution } from '../src/domain/complexity.js';
-import { selectRoute, selectTier, stickyRoute, stickyTier, primaryProfile } from '../src/domain/policy.js';
+import { selectRoute, selectTier, stickyRoute, stickyTier, primaryProfile, shouldLeaveCheap, preferCursorMidBand } from '../src/domain/policy.js';
 
 const options = { minCheapProbability: 0.8 } as const;
 
@@ -73,6 +73,62 @@ describe('stickyTier', () => {
     assert.equal(stickyTier('argon', 'free'), 'argon');
     assert.equal(stickyTier('argon', 'primary'), 'primary');
     assert.equal(stickyTier('primary', 'free'), 'primary');
+  });
+
+  it('stickyTier never demotes from primary; may demote among lower tiers when allowDemote', () => {
+    assert.equal(stickyTier('primary', 'free'), 'primary');
+    assert.equal(stickyTier('primary', 'free', { allowDemoteBelowPrimary: true }), 'primary');
+    assert.equal(stickyTier('cursor', 'free', { allowDemoteBelowPrimary: true }), 'free');
+    assert.equal(stickyTier('free', 'cursor', { allowDemoteBelowPrimary: true }), 'cursor');
+  });
+});
+
+const midDist = {
+  simple: 0.1,
+  standard: 0.1,
+  structural: 0.96,
+  riskScores: { security_sensitive: 0, destructive_or_production: 0, requires_inspection: 0.1 },
+};
+
+describe('shouldLeaveCheap', () => {
+  it('shouldLeaveCheap is false inside window except hard miss is not this helper', () => {
+    assert.equal(shouldLeaveCheap({ sections: 3, minSections: 5, distribution: midDist, bar: 0.95 }), false);
+  });
+
+  it('shouldLeaveCheap true on hard risk even when sections < minSections', () => {
+    assert.equal(shouldLeaveCheap({
+      sections: 3,
+      minSections: 5,
+      distribution: {
+        simple: 0.1,
+        standard: 0.1,
+        structural: 0.2,
+        riskScores: { security_sensitive: 0.6, destructive_or_production: 0, requires_inspection: 0.1 },
+      },
+      bar: 0.95,
+    }), true);
+  });
+
+  it('shouldLeaveCheap true after window when inspection or structural >= bar', () => {
+    assert.equal(shouldLeaveCheap({
+      sections: 5,
+      minSections: 5,
+      distribution: { simple: 0.1, standard: 0.1, structural: 0.96, riskScores: { security_sensitive: 0, destructive_or_production: 0, requires_inspection: 0.1 } },
+      bar: 0.95,
+    }), true);
+    assert.equal(shouldLeaveCheap({
+      sections: 5,
+      minSections: 5,
+      distribution: { simple: 0.1, standard: 0.1, structural: 0.2, riskScores: { security_sensitive: 0, destructive_or_production: 0, requires_inspection: 0.96 } },
+      bar: 0.95,
+    }), true);
+  });
+});
+
+describe('preferCursorMidBand', () => {
+  it('preferCursorMidBand true when midBand on and selectTier would be argon', () => {
+    assert.equal(preferCursorMidBand('argon', { midBand: true, cursorEnabled: true }), true);
+    assert.equal(preferCursorMidBand('free', { midBand: true, cursorEnabled: true }), false);
   });
 });
 

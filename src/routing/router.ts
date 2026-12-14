@@ -3,6 +3,8 @@ import type { ComplexityDistribution } from '../domain/complexity.js';
 import {
   selectTier,
   stickyTier,
+  shouldLeaveCheap,
+  preferCursorMidBand,
   tierRoute,
   geminiEligible,
   hardRiskVeto,
@@ -60,6 +62,9 @@ export type RouteReason =
   | 'argon:medium'
   | 'argon:high'
   | 'cursor:coding'
+  | 'cursor:mid-band'
+  | 'cheap:sticky'
+  | 'cheap:escalate-confidence'
   | 'escalated:flash-failed'
   | 'escalated:argon-failed'
   | 'escalated:cursor-failed'
@@ -139,6 +144,11 @@ export interface RouterOptions {
   readonly cursorCodingMaxTextOnly?: number;
   readonly cursorCodingMinMass?: number;
   readonly cursorEnabled?: boolean;
+  /** CURSOR_MID_BAND: argon-scored turns go to Cursor first. */
+  readonly cursorMidBand?: boolean;
+  /** CHEAP_MIN_STICKY_SECTIONS; absent = cheap sticky hold off. */
+  readonly cheapMinStickySections?: number;
+  readonly cheapEscalateMinConfidence?: number;
   /** ROUTER_MODE=inkling-first; absent = legacy routing for every session. */
   readonly inklingFirst?: InklingFirstOptions;
 }
@@ -160,6 +170,23 @@ export class Router {
   private readonly profiles = new Map<string, PrimaryProfile | null>();
   /** Cascade fallback loop: conversation key -> CLI tier + mark time. Entries older than the session TTL are pruned lazily on read/mark (no timers). */
   private readonly fallbackLoop = new Map<string, { readonly tier: 'cursor' | 'gemini' | 'argon' | 'free'; markedAt: number }>();
+
+  private readonly cheapSuccessSections = new Map<string, number>();
+
+  recordCheapSuccess(decision: RouteDecision): void {
+    const key = decision.conversationKey;
+    if (!key) return;
+    this.cheapSuccessSections.set(key, (this.cheapSuccessSections.get(key) ?? 0) + 1);
+  }
+
+  clearCheapHold(decision: RouteDecision): void {
+    const key = decision.conversationKey;
+    if (key) this.cheapSuccessSections.delete(key);
+  }
+
+  cheapSections(key: string | undefined): number {
+    return key ? (this.cheapSuccessSections.get(key) ?? 0) : 0;
+  }
 
   private fallbackLoopTtlMs(): number {
     return this.options.sessionTtlMs ?? 6 * 60 * 60 * 1000;
@@ -593,6 +620,22 @@ export class Router {
       }
     }
 
+    const cheapStickyOn = this.options.cheapMinStickySections !== undefined;
+    let leftCheapByConfidence = false;
+    // Hold only after a successful cheap hop: at 0 sections normal scoring applies.
+    if (cheapStickyOn && sticky === 'free' && scored !== 'primary' && this.cheapSections(key) > 0) {
+      const bar = this.options.cheapEscalateMinConfidence ?? 0.95;
+      const leave = shouldLeaveCheap({
+        sections: this.cheapSections(key),
+        minSections: this.options.cheapMinStickySections!,
+        distribution,
+        bar,
+      });
+      if (!leave) return resolve('free', 'cheap:sticky', { ...extra, fallbackTier: 'primary' });
+      if (!hardRiskVeto(distribution)) leftCheapByConfidence = true;
+      this.cheapSuccessSections.delete(key);
+    }
+
     if (scored === 'free') {
       // Free tier turn
       return resolve('free', isQuotaPressure ? 'quota:pressure' : 'free:flash', { ...extra, fallbackTier: 'primary' });
@@ -604,11 +647,18 @@ export class Router {
         ...(this.options.cursorCodingMinMass !== undefined ? { cursorCodingMinMass: this.options.cursorCodingMinMass } : {}),
       });
       const cursorActive = this.options.cursorCoding !== false && this.options.cursorEnabled && !hasImageDocumentOrToolChoice(ctx.body);
+      const midBandActive =
+        this.options.cursorEnabled === true &&
+        !hasImageDocumentOrToolChoice(ctx.body) &&
+        preferCursorMidBand(scored, { midBand: this.options.cursorMidBand === true, cursorEnabled: true });
+      if (midBandActive) {
+        return resolve('cursor', leftCheapByConfidence ? 'cheap:escalate-confidence' : 'cursor:mid-band', extra);
+      }
       if (codingTurn && cursorActive) {
         return resolve('cursor', 'cursor:coding', extra);
       }
       const argonProf = selectArgonProfile(distribution) ?? 'low';
-      const argonReason: RouteReason = `argon:${argonProf}`;
+      const argonReason: RouteReason = leftCheapByConfidence ? 'cheap:escalate-confidence' : `argon:${argonProf}`;
       return resolve('argon', argonReason, { ...extra, argonProfile: argonProf });
     }
 
@@ -616,7 +666,9 @@ export class Router {
       return resolve(scored, 'classified', extra);
     }
 
-    const next = stickyTier(sticky, scored);
+    const next = stickyTier(sticky, scored, {
+      allowDemoteBelowPrimary: this.options.cursorMidBand === true || cheapStickyOn,
+    });
     const reason: RouteReason = next === sticky ? 'sticky' : 'escalated';
     return resolve(next, reason, extra);
   }

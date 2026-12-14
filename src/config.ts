@@ -114,6 +114,9 @@ const Env = z
     CURSOR_CODING: z.enum(['off', 'on']).default('on'),
     CURSOR_CODING_MAX_TEXT_ONLY: z.coerce.number().min(0).max(1).default(0.75),
     CURSOR_CODING_MIN_MASS: z.coerce.number().min(0).max(1).default(0.5),
+    CURSOR_MID_BAND: z.enum(['off', 'on']).default('off'),
+    CHEAP_MIN_STICKY_SECTIONS: z.coerce.number().int().min(0).max(50).default(5),
+    CHEAP_ESCALATE_MIN_CONFIDENCE: z.coerce.number().min(0).max(1).default(0.95),
     TIER_FIRST_BYTE_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
     TIER_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
     KEEPALIVE_INTERVAL_MS: z.coerce.number().int().positive().default(15_000),
@@ -286,10 +289,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
             maxConcurrency: e.CURSOR_TIER_MAX_CONCURRENCY,
             breakerFailures: e.CURSOR_TIER_BREAKER_FAILURES,
             breakerCooldownMs: e.CURSOR_TIER_BREAKER_COOLDOWN_MS,
+            midBand: e.CURSOR_MID_BAND === 'on',
           },
     cursorCoding: e.CURSOR_CODING === 'on',
     cursorCodingMaxTextOnly: e.CURSOR_CODING_MAX_TEXT_ONLY,
     cursorCodingMinMass: e.CURSOR_CODING_MIN_MASS,
+    cheapSticky: {
+      minSections: e.CHEAP_MIN_STICKY_SECTIONS,
+      escalateMinConfidence: e.CHEAP_ESCALATE_MIN_CONFIDENCE,
+    },
     cheap:
       e.CHEAP_ROUTE === 'fallback' || e.CHEAP_ROUTE === 'first'
         ? {

@@ -868,6 +868,17 @@ export function buildServer({
 
     // Execution chain based on routed decision
     if (decision.route === 'cursor') {
+      // Trial (CURSOR_MID_BAND=on): cheap always goes first when configured, whatever its position.
+      if (config.cursor?.midBand === true && providers.cheap && config.cheap) {
+        const cheapAttempt = await tryCheap(activeBase);
+        if (cheapAttempt.kind === 'response') {
+          router.recordCheapSuccess(decision);
+          router.markFallbackLoop(decision, 'free');
+          const routeDec: RouteDecision = { ...decision, route: 'cheap', tier: 'free', reason: 'cheap:local-first' };
+          return safeRelay(cheapAttempt.result, routeDec, exchange('cheap', config.cheap.model));
+        }
+        router.clearCheapHold(decision);
+      }
       const cursorRes = hasImageDocumentOrToolChoice(base.body!) ? ({ kind: 'skipped' as const }) : await tryCursor(activeBase);
       if (cursorRes.kind === 'response') {
         router.markFallbackLoop(decision, 'cursor');
@@ -912,10 +923,12 @@ export function buildServer({
       if (providers.cheap && config.cheap?.position === 'first') {
         const cheapAttempt = await tryCheap(activeBase);
         if (cheapAttempt.kind === 'response') {
+          router.recordCheapSuccess(decision);
           router.markFallbackLoop(decision, 'free');
           const routeDec: RouteDecision = { ...decision, route: 'cheap', tier: 'free', reason: 'cheap:local-first' };
           return safeRelay(cheapAttempt.result, routeDec, exchange('cheap', config.cheap?.model));
         }
+        router.clearCheapHold(decision);
       }
 
       // Flash eligibility (tool_choice, image, document) is decided once, in Router.decideTier.
@@ -923,12 +936,14 @@ export function buildServer({
       // Read the cause now: later hops (Argon, the local Ollama fallback) overwrite upstreamFailureState.
       const flashAgyUnwell = flashRes.kind === 'failed' && AGY_UNWELL.has(upstreamFailureState?.failure ?? '');
       if (flashRes.kind === 'response') {
+        router.clearCheapHold(decision);
         router.markFallbackLoop(decision, 'free');
         return safeRelay(flashRes.result, decision, exchange('free', config.gemini?.model));
       }
 
       const flashModel = config.gemini?.model ?? 'gemini-4-hydrogen-low';
       if (flashRes.kind === 'quota') {
+        router.clearCheapHold(decision);
         // Flash exhausted substitution ladder
         if (config.argon.enabled) {
           for (const prof of ['low', 'medium', 'high'] as const) {
@@ -963,6 +978,22 @@ export function buildServer({
       }
 
       const flashFailureReason = flashRes.reason;
+      router.clearCheapHold(decision);
+
+      // Trial (CURSOR_MID_BAND=on): Flash missed (not quota) -> Cursor before Argon. inkling-first keeps it out unless an agent asked.
+      const cursorAllowed = config.router.mode !== 'inkling-first' || context.agentId !== undefined;
+      if (config.cursor?.midBand === true && cursorAllowed && !hasImageDocumentOrToolChoice(base.body!)) {
+        const cursorRes = await tryCursor(activeBase);
+        if (cursorRes.kind === 'response') {
+          router.markFallbackLoop(decision, 'cursor');
+          return safeRelay(
+            cursorRes.result,
+            { ...decision, route: 'cursor', tier: 'cursor', reason: 'escalated:flash-failed' },
+            exchange('cursor'),
+          );
+        }
+      }
+
       let argonFailed = false;
       // Argon runs through the same `agy` as Flash. A timeout or network loss (flashAgyUnwell, read
       // right after tryFlash) means agy itself is unwell, and history shows Argon never rescued such
@@ -991,6 +1022,7 @@ export function buildServer({
       if (providers.cheap && config.cheap?.position === 'fallback') {
         const cheapAttempt = await tryCheap(activeBase);
         if (cheapAttempt.kind === 'response') {
+          router.recordCheapSuccess(decision);
           router.markFallbackLoop(decision, 'free');
           const routeDec: RouteDecision = { ...decision, route: 'cheap', tier: 'free', reason: 'cheap:local-fallback', substitutedFrom: flashModel };
           return safeRelay(cheapAttempt.result, routeDec, exchange('cheap', config.cheap?.model));
