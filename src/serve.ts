@@ -103,6 +103,9 @@ export async function serve(config: Config, { worker = false } = {}): Promise<vo
       cursorCodingMaxTextOnly: config.cursorCodingMaxTextOnly,
       cursorCodingMinMass: config.cursorCodingMinMass,
       cursorEnabled: config.cursor !== undefined,
+      ...(config.cursor?.midBand ? { cursorMidBand: true } : {}),
+      cheapMinStickySections: config.cheapSticky.minSections,
+      cheapEscalateMinConfidence: config.cheapSticky.escalateMinConfidence,
       // loadConfig refuses inkling-first without CHEAP_*.
       ...(config.router.mode === 'inkling-first' && config.cheap
         ? { inklingFirst: { maxInputTokens: config.cheap.maxInputTokens, riskVeto: config.router.riskVeto } }
